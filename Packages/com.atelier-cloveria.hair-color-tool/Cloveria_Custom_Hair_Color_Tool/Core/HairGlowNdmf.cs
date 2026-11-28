@@ -35,6 +35,10 @@ namespace AtelierCloveria.CustomHairColorTool
                 .Then.Run(HairShapeKeyZeroPass.Instance)
                 .PreviewingWith(new HairShapeKeyZeroFilter());
 
+            InPhase(BuildPhase.Transforming)
+                .AfterPlugin("nadena.dev.modular-avatar")
+                .Run(HairShapeKeyRezeroPass.Instance);
+
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("net.rs64.tex-trans-tool")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
@@ -46,6 +50,7 @@ namespace AtelierCloveria.CustomHairColorTool
     sealed class HairShapeKeyState
     {
         public readonly Dictionary<SkinnedMeshRenderer, float[]> Weights = new Dictionary<SkinnedMeshRenderer, float[]>();
+        public readonly Dictionary<SkinnedMeshRenderer, bool[]> Zeroed = new Dictionary<SkinnedMeshRenderer, bool[]>();
     }
 
     sealed class HairShapeKeyZeroPass : Pass<HairShapeKeyZeroPass>
@@ -58,11 +63,32 @@ namespace AtelierCloveria.CustomHairColorTool
             var pairs = HairColorCore.ProductPinPairs(context.AvatarRootObject);
             foreach (var smr in HairColorCore.FindDecalTargetRenderers(context.AvatarRootObject, ComputeContext.NullContext))
             {
-                if (smr.sharedMesh == null || state.Weights.ContainsKey(smr) || !HairColorCore.PinsFitZeroShape(smr, pairs)) continue;
+                if (smr.sharedMesh == null || state.Weights.ContainsKey(smr)) continue;
+                var zero = HairColorCore.ShapeKeysToZero(smr, pairs);
+                if (zero == null) continue;
                 var n = smr.sharedMesh.blendShapeCount;
                 var w = new float[n];
-                for (var i = 0; i < n; i++) { w[i] = smr.GetBlendShapeWeight(i); smr.SetBlendShapeWeight(i, 0f); }
+                for (var i = 0; i < n; i++) { w[i] = smr.GetBlendShapeWeight(i); if (zero[i]) smr.SetBlendShapeWeight(i, 0f); }
                 state.Weights[smr] = w;
+                if (!zero.All(x => x)) state.Zeroed[smr] = zero;
+            }
+        }
+    }
+
+    sealed class HairShapeKeyRezeroPass : Pass<HairShapeKeyRezeroPass>
+    {
+        public override string DisplayName => "髪のシェイプキーを 0 にし直す";
+
+        protected override void Execute(BuildContext context)
+        {
+            var state = context.GetState<HairShapeKeyState>();
+            foreach (var kv in state.Weights)
+            {
+                if (kv.Key == null || kv.Key.sharedMesh == null) continue;
+                state.Zeroed.TryGetValue(kv.Key, out var zero);
+                var n = Mathf.Min(kv.Value.Length, kv.Key.sharedMesh.blendShapeCount);
+                for (var i = 0; i < n; i++)
+                    if (zero != null ? zero[i] : kv.Value[i] != 0f) kv.Key.SetBlendShapeWeight(i, 0f);
             }
         }
     }
@@ -98,17 +124,32 @@ namespace AtelierCloveria.CustomHairColorTool
             return StrandPicker.PairStrandPins(pins, new List<PinIslandSelector>(), null);
         }
 
-        internal static bool PinsFitZeroShape(SkinnedMeshRenderer smr, List<PinPair> pairs)
+        internal static bool[] ShapeKeysToZero(SkinnedMeshRenderer smr, List<PinPair> pairs)
         {
             var n = smr.sharedMesh.blendShapeCount;
             var w = new float[n];
             for (var i = 0; i < n; i++) w[i] = smr.GetBlendShapeWeight(i);
-            if (pairs.Count == 0 || w.All(x => x == 0f)) return false;
+            if (pairs.Count == 0 || w.All(x => x == 0f)) return null;
             var now = PinsOnStrands(smr, pairs);
             for (var i = 0; i < n; i++) smr.SetBlendShapeWeight(i, 0f);
-            var zero = PinsOnStrands(smr, pairs);
+            var best = PinsOnStrands(smr, pairs);
+            bool[] zero = null;
+            if (best > now) zero = Enumerable.Repeat(true, n).ToArray();
+            else
+            {
+                var mask = w.Select(x => x != 0f).ToArray();
+                for (var i = 0; i < n; i++)
+                {
+                    if (!mask[i]) continue;
+                    smr.SetBlendShapeWeight(i, w[i]);
+                    var count = PinsOnStrands(smr, pairs);
+                    if (count > best) { best = count; mask[i] = false; }
+                    else smr.SetBlendShapeWeight(i, 0f);
+                }
+                if (best > now) zero = mask;
+            }
             for (var i = 0; i < n; i++) smr.SetBlendShapeWeight(i, w[i]);
-            return zero > now;
+            return zero;
         }
 
         static int PinsOnStrands(SkinnedMeshRenderer smr, List<PinPair> pairs)
@@ -136,11 +177,14 @@ namespace AtelierCloveria.CustomHairColorTool
 
         protected override void Execute(BuildContext context)
         {
-            foreach (var kv in context.GetState<HairShapeKeyState>().Weights)
+            var state = context.GetState<HairShapeKeyState>();
+            foreach (var kv in state.Weights)
             {
                 if (kv.Key == null || kv.Key.sharedMesh == null) continue;
+                state.Zeroed.TryGetValue(kv.Key, out var zero);
                 var n = Mathf.Min(kv.Value.Length, kv.Key.sharedMesh.blendShapeCount);
-                for (var i = 0; i < n; i++) kv.Key.SetBlendShapeWeight(i, kv.Value[i]);
+                for (var i = 0; i < n; i++)
+                    if (zero == null || zero[i]) kv.Key.SetBlendShapeWeight(i, kv.Value[i]);
             }
         }
     }
@@ -167,7 +211,7 @@ namespace AtelierCloveria.CustomHairColorTool
     {
         internal static readonly Dictionary<Renderer, float[]> Saved = new Dictionary<Renderer, float[]>();
         readonly List<PinPair> _pairs;
-        readonly Dictionary<Renderer, bool> _zero = new Dictionary<Renderer, bool>();
+        readonly Dictionary<Renderer, bool[]> _zero = new Dictionary<Renderer, bool[]>();
 
         public HairShapeKeyZeroNode(List<PinPair> pairs) => _pairs = pairs;
 
@@ -177,10 +221,10 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             var smr = (SkinnedMeshRenderer)proxy;
             if (smr.sharedMesh == null) return;
-            if (!_zero.TryGetValue(original, out var zero)) _zero[original] = zero = HairColorCore.PinsFitZeroShape(smr, _pairs);
-            if (!zero) return;
+            if (!_zero.TryGetValue(original, out var zero)) _zero[original] = zero = HairColorCore.ShapeKeysToZero(smr, _pairs);
+            if (zero == null) return;
             var w = new float[smr.sharedMesh.blendShapeCount];
-            for (var i = 0; i < w.Length; i++) { w[i] = smr.GetBlendShapeWeight(i); smr.SetBlendShapeWeight(i, 0f); }
+            for (var i = 0; i < w.Length; i++) { w[i] = smr.GetBlendShapeWeight(i); if (zero[i]) smr.SetBlendShapeWeight(i, 0f); }
             Saved[proxy] = w;
         }
     }
