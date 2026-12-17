@@ -757,7 +757,9 @@ namespace AtelierCloveria.CustomHairColorBakedTool
 
                 progress(0.3f, "色を髪の画像に描き込んでいます…（数秒〜十数秒かかります）");
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                AvatarProcessor.ProcessAvatar(clone);
+                HairSeamCut.Skip = true;
+                try { AvatarProcessor.ProcessAvatar(clone); }
+                finally { HairSeamCut.Skip = false; }
                 sw.Stop();
                 Debug.Log(LogPrefix + "NDMF ProcessAvatar: " + sw.ElapsedMilliseconds + " ms");
 

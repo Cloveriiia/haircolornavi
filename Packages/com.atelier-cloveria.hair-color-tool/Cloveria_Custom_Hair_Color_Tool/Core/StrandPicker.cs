@@ -20,6 +20,7 @@ namespace AtelierCloveria.CustomHairColorTool
         public int SubMesh;
         public Vector3[] TriWorld;   // 3つで1三角形
         public Vector2[] TriUv;
+        public int[] TriVertex;
         public Bounds Bounds;
         public readonly List<int> Pairs = new List<int>();
     }
@@ -169,7 +170,7 @@ namespace AtelierCloveria.CustomHairColorTool
                     var tris = mesh.GetTriangles(sub);
                     foreach (var g in SplitIslands(mesh.vertexCount, uvs, tris))
                     {
-                        var isl = new StrandIsland { Renderer = r, SubMesh = sub, TriWorld = new Vector3[g.Count], TriUv = new Vector2[g.Count] };
+                        var isl = new StrandIsland { Renderer = r, SubMesh = sub, TriWorld = new Vector3[g.Count], TriUv = new Vector2[g.Count], TriVertex = g.ToArray() };
                         for (var i = 0; i < g.Count; i++)
                         {
                             isl.TriWorld[i] = world[g[i]];
@@ -233,7 +234,7 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         // Möller–Trumbore（裏表どちらからでも当たる）
-        static bool RayTriangle(Ray r, Vector3 a, Vector3 b, Vector3 c, out float t)
+        internal static bool RayTriangle(Ray r, Vector3 a, Vector3 b, Vector3 c, out float t)
         {
             t = 0f;
             var e1 = b - a;
@@ -252,7 +253,7 @@ namespace AtelierCloveria.CustomHairColorTool
             return t > 0f;
         }
 
-        static Mesh GetMesh(Renderer r)
+        internal static Mesh GetMesh(Renderer r)
         {
             if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
             var mf = r.GetComponent<MeshFilter>();
@@ -260,7 +261,7 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         // 焼き方と行列は TTT と目印の書き出しに合わせる（違うと目印と毛束がずれて見つからない）
-        static Vector3[] BakeWorldVertices(Renderer r, Mesh mesh)
+        internal static Vector3[] BakeWorldVertices(Renderer r, Mesh mesh)
         {
             Vector3[] local;
             Matrix4x4 m;

@@ -33,7 +33,8 @@ namespace AtelierCloveria.CustomHairColorTool
                 .Run(HairGlowPass.Instance)
                 .PreviewingWith(new HairGlowFilter())
                 .Then.Run(HairShapeKeyZeroPass.Instance)
-                .PreviewingWith(new HairShapeKeyZeroFilter());
+                .PreviewingWith(new HairShapeKeyZeroFilter())
+                .Then.Run(HairSeamCutPass.Instance);
 
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
@@ -43,7 +44,8 @@ namespace AtelierCloveria.CustomHairColorTool
                 .AfterPlugin("net.rs64.tex-trans-tool")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
                 .Run(HairShapeKeyRestorePass.Instance)
-                .PreviewingWith(new HairShapeKeyRestoreFilter());
+                .PreviewingWith(new HairShapeKeyRestoreFilter())
+                .Then.Run(HairSeamCutCleanupPass.Instance);
         }
     }
 
