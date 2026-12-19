@@ -105,8 +105,6 @@ namespace AtelierCloveria.CustomHairColorTool
             card.Add(_strandNoticeBox);
             _gridHost = new VisualElement();
             card.Add(_gridHost);
-            card.Add(Note("タイルを押すとその色になります。少し変えたいときは「カスタムする」へ（いまの色から始まります）。"));
-            card.Add(Note("色を選んでも見た目が変わらないときは、メニューの Tools > NDM Framework > Configure Previews でプレビューがオフになっていないか確認してください。"));
             return card;
         }
 
@@ -248,7 +246,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var warn = false;
             if (_selectedCount >= 2) { text = "色が2つ以上オンになっています（重なって見えます）。1つ選ぶと直ります。"; warn = true; }
             else if (_anyGroupOff) text = "色のセット（Default など）がオフになっています。どれか色を選ぶとオンに戻ります。";
-            else if (_customOn) text = "いまはカスタムの色です（「カスタムする」のタブ）。タイルを押すと、その色に替わります（作った色は残ります）。";
+            else if (_customOn) text = "いまはカスタムの色です（「" + UiText.TabCustom + "」のタブ）。タイルを押すと、その色に替わります（作った色は残ります）。";
             _pickStateNote.text = text ?? "";
             _pickStateNote.EnableInClassList("chct-warn", warn);
             _pickStateNote.EnableInClassList("chct-info", !warn);
@@ -280,6 +278,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 if (index < 0 || index >= _tiles.Count || _tiles[index].RelPath != key.Substring(bar + 1)) return; // 一覧が変わっていたら何もしない（すぐ組み直す）
                 ChoosePreset(_tiles[index]);
             }
+            if (_strandNoticePending != null && !_target.AvailableModes.Any(PinsMade)) _strandNoticePending = null;
             if (_strandNoticePending != null)
             {
                 _strandNoticeText.text = _strandNoticePending + "はカスタムに残っています。「" + UiText.TabCustom + "」の「" + UiText.GateContinue + "」で戻せます。";

@@ -286,7 +286,7 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         // TTT が毛束を区切る規則に合わせ、UV が完全一致の頂点を同じとみなす
-        static List<List<int>> SplitIslands(int vertexCount, Vector2[] uvs, int[] tris)
+        internal static List<List<int>> SplitIslands(int vertexCount, Vector2[] uvs, int[] tris)
         {
             var parent = new int[vertexCount];
             for (var i = 0; i < parent.Length; i++) parent[i] = i;

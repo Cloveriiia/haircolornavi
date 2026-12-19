@@ -8,6 +8,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -22,11 +23,23 @@ namespace AtelierCloveria.CustomHairColorTool
         readonly List<KeyValuePair<ColoringMode, VisualElement>> _modeEls = new List<KeyValuePair<ColoringMode, VisualElement>>();
         readonly List<KeyValuePair<int, VisualElement>> _partEls = new List<KeyValuePair<int, VisualElement>>();
         readonly List<VisualElement> _partDots = new List<VisualElement>();
-        VisualElement _subTabsRow, _colorCard, _panelColor, _panelGlow, _strandPanel;
-        readonly List<KeyValuePair<SubTab, VisualElement>> _subTabEls = new List<KeyValuePair<SubTab, VisualElement>>();
+        readonly List<KeyValuePair<int, Label>> _partCounts = new List<KeyValuePair<int, Label>>();
+        readonly List<KeyValuePair<int, Label[]>> _partTags = new List<KeyValuePair<int, Label[]>>();
+        readonly List<KeyValuePair<int, Label>> _partArrows = new List<KeyValuePair<int, Label>>();
+        readonly List<KeyValuePair<int, Label>> _glowListButtons = new List<KeyValuePair<int, Label>>();
+        VisualElement _customTabsRow, _modeCard, _glowListCard, _glowListRows, _sceneDarkRow;
+        Label _customTabPaint, _customTabGlow, _glowAllButton;
+        bool _glowTab, _rowFolded;
+        string _sigGlowList;
+        VisualElement _colorCard, _panelColor, _panelGlow, _strandPanel, _strandFoot, _openBox, _openColor, _noneRow;
+        Label _noneRowNote;
         VisualElement _gradHead, _gradPartsBox;
-        VisualElement _gradToggleRow, _gradSwitch, _gradBody, _gradBarFrame, _gradBar, _gradPartsRow;
-        Label _gradToggleText, _gradCount2, _gradCount3, _gradPartsAllNote, _gradMixedNote, _gradEven;
+        VisualElement _gradBody, _gradBarFrame, _gradBar, _gradPartsRow, _gradPickBar;
+        Label _gradPickSame, _gradPickApply;
+        bool _gradPickMode;
+        readonly HashSet<net.rs64.TexTransTool.Decal.SingleGradationDecal> _gradPicked = new HashSet<net.rs64.TexTransTool.Decal.SingleGradationDecal>();
+        Label _gradCount2, _gradCount3, _gradPartsFold, _gradCopy, _gradEven, _gradSameColors;
+        bool _gradPartsOpen;
         readonly VisualElement[] _gradMarks = new VisualElement[2];
         readonly Label[] _gradMarkPcts = new Label[2];
         int _dragMark = -1; // −1＝なし
@@ -34,22 +47,13 @@ namespace AtelierCloveria.CustomHairColorTool
         readonly VisualElement[] _gradStops = new VisualElement[3];
         readonly PaintBox[] _gradStopPaints = new PaintBox[3];
         readonly List<KeyValuePair<int, VisualElement>> _gradPartEls = new List<KeyValuePair<int, VisualElement>>();
-        // 毛束調整（単色・グラデーション）も同じ部品
-        Label _strandSwap, _strandUnpaint, _strandStart, _strandCut, _strandMessage, _strandReset;
-        VisualElement _strandDotA, _strandDotB, _strandDotC, _strandDotA2, _strandActions;
-        Label _strandArrow, _strandArrowC;
-        readonly Label[] _strandCountNums = new Label[4];
-        readonly Label[] _strandCountNames = new Label[4];
-        readonly VisualElement[] _strandCountBoxes = new VisualElement[4];
-        static readonly int[] StrandCountIndex = { 0, 1, 4, 2 };
-        string _sigGate, _sigModes, _sigModeState, _sigParts, _sigPartState, _sigStrips, _sigSubTabs, _sigSubState, _sigGradParts, _sigGradBar;
+        Label _strandStart, _strandMessage, _strandReset;
+        string _sigGate, _sigModes, _sigModeState, _sigParts, _sigPartState, _sigStrips, _sigGradParts, _sigGradBar;
 
         void ResetCustomSignatures()
         {
-            _sigGate = _sigModes = _sigModeState = _sigParts = _sigPartState = _sigStrips = _sigSubTabs = _sigSubState = _sigGradParts = _sigGradBar = null;
+            _sigGate = _sigModes = _sigModeState = _sigParts = _sigPartState = _sigStrips = _sigGradParts = _sigGradBar = null;
         }
-
-        static string StrandTabLabel(ColoringMode mode) => mode == ColoringMode.Default || ColoringModes.Get(mode).IsGradient ? UiText.StrandTabPaint : ColoringModes.Get(mode).Label + UiText.StrandSuffix;
 
         VisualElement BuildCustomTab()
         {
@@ -69,38 +73,65 @@ namespace AtelierCloveria.CustomHairColorTool
             _customContent = new VisualElement();
             root.Add(_customContent);
 
-            var modeCard = Card(null);
-            _modesHost = new VisualElement();
-            modeCard.Add(_modesHost);
-            _customContent.Add(modeCard);
+            _customTabsRow = new VisualElement();
+            _customTabsRow.AddToClassList("chct-subtabs");
+            _customTabPaint = new Label("色を塗る");
+            _customTabGlow = new Label("発光させる");
+            foreach (var t in new[] { _customTabPaint, _customTabGlow })
+            {
+                var glow = t == _customTabGlow;
+                t.AddToClassList("chct-subtab");
+                t.AddToClassList(HeadingClass);
+                t.AddManipulator(new Clickable(() => OnCustomTabClicked(glow)));
+                _customTabsRow.Add(t);
+            }
+            _sceneDarkRow = SwitchRow("Scene を暗くする", OnSceneDarkClicked);
+            _sceneDarkRow.AddToClassList("chct-switch-row--loud");
+            _sceneDarkRow.tooltip = "Scene の見た目だけ暗くします。シーンのファイル・Game・アップロードには影響しません。";
+            _customContent.Add(_sceneDarkRow);
+            _customContent.Add(_customTabsRow);
 
-            _subTabsRow = new VisualElement();
-            _subTabsRow.AddToClassList("chct-subtabs");
-            _customContent.Add(_subTabsRow);
+            _modeCard = Card(null);
+            _modesHost = new VisualElement();
+            _modeCard.Add(_modesHost);
+            _customContent.Add(_modeCard);
 
             // 根元の色を押してすぐ下のリングで決められるよう、グラデの頭と色を1枚のカードに
             _colorCard = Card(null);
             _colorCard.AddToClassList("chct-grad");
-            _partsHost = new VisualElement();
-            _colorCard.Add(_partsHost);
-            _gradHead = BuildGradHead();
-            _colorCard.Add(_gradHead);
-            _panelColor = AddImgui(_colorCard, DrawColorDecideIMGUI, "chct-color");
-            _customContent.Add(_colorCard);
             _strandPanel = BuildStrandPanel();
-            _customContent.Add(_strandPanel);
+            _colorCard.Add(_strandPanel);
+            _partsHost = new VisualElement();
+            _partsHost.AddToClassList("chct-colors");
+            _colorCard.Add(_partsHost);
+            _openBox = new VisualElement();
+            _openBox.AddToClassList("chct-open");
+            _openColor = new VisualElement();
+            _openBox.Add(_openColor);
+            _gradHead = BuildGradHead();
+            _openColor.Add(_gradHead);
+            _panelColor = AddImgui(_openColor, DrawColorDecideIMGUI, "chct-color");
+            _paletteRemove = MakeButton("この色を消す", null, OnPaletteRemoveClicked);
+            _openColor.Add(_paletteRemove);
+            _removeNote = Note("");
+            _openColor.Add(_removeNote);
+            _unpaintedNote = Note("まだ塗っていません。「髪をクリックして塗る」で塗れます。");
+            _openColor.Add(_unpaintedNote);
+            _noneRowNote = Note("髪をクリックすると、その毛束をデフォルトの髪に戻します。");
+            _openBox.Add(_noneRowNote);
+            _partsHost.Add(_openBox);
+            _colorCard.Add(BuildFromSingle());
+            _strandFoot = BuildStrandFoot();
+            _colorCard.Add(_strandFoot);
+            _customContent.Add(_colorCard);
+            _glowListCard = BuildGlowList();
+            _customContent.Add(_glowListCard);
             _panelGlow = BuildGlowPanel();
             _customContent.Add(_panelGlow);
 
-            _customContent.Add(MakeButton("「" + UiText.TabPick + "」に戻る", "chct-btn--warm", OnBackClicked));
-            var keep = new VisualElement();
-            keep.AddToClassList("chct-keep");
-            var keepHead = new Label("作った色は残ります。");
-            keepHead.AddToClassList("chct-keep__head");
-            keepHead.AddToClassList(HeadingClass);
-            keep.Add(keepHead);
-            keep.Add(new Label("続きは「" + UiText.TabCustom + "」→「" + UiText.GateContinue + "」から編集できます。"));
-            _customContent.Add(keep);
+            var back = MakeButton("「" + UiText.TabPick + "」に戻る", "chct-btn--warm", OnBackClicked);
+            BreakWhenNarrow(back, "「" + UiText.TabPickHead, UiText.TabPickTail + "」に戻る");
+            _customContent.Add(back);
             return root;
         }
 
@@ -113,16 +144,33 @@ namespace AtelierCloveria.CustomHairColorTool
             Show(_customContent, !gate);
             if (gate) return SyncGate() | changed;
 
+            var glow = CurrentGlow != null || ColorGlowSource != null;
+            if (!glow) _glowTab = false;
+            if (!glow && _sceneDark) SetSceneDark(false);
+            Show(_sceneDarkRow, glow);
+            _sceneDarkRow.EnableInClassList("is-on", _sceneDark);
+            Show(_customTabsRow, glow);
+            _customTabPaint.EnableInClassList("is-selected", !_glowTab);
+            _customTabGlow.EnableInClassList("is-selected", _glowTab);
+            if (_colorCard.style.display != (_glowTab ? DisplayStyle.None : DisplayStyle.Flex)) changed = true;
+            Show(_modeCard, !_glowTab);
+            Show(_colorCard, !_glowTab);
+            Show(_glowListCard, _glowTab);
+            Show(_panelGlow, _glowTab);
+            if (_glowTab)
+            {
+                SyncGlowList();
+                SyncGlowPanel();
+                return changed;
+            }
             changed |= SyncModes();
+            var pins = CurrentPins != null;
+            if (_strandPanel.style.display != (pins ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
+            Show(_strandPanel, pins);
+            Show(_strandFoot, pins);
+            if (pins) SyncStrandPanel();
             changed |= SyncParts();
-            changed |= SyncSubTabs();
-            var shown = ShownSubTab;
-            Show(_colorCard, shown == SubTab.Color);
-            Show(_strandPanel, shown == SubTab.Strand);
-            Show(_panelGlow, shown == SubTab.Glow);
-            if (shown == SubTab.Color) changed |= SyncGradPanel();
-            if (shown == SubTab.Strand) SyncStrandPanel();
-            if (shown == SubTab.Glow) SyncGlowPanel();
+            changed |= SyncGradPanel();
             return changed;
         }
 
@@ -139,7 +187,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var tile = GateTile();
             var copyable = tile != null && HairColorCore.ColoringModeOfPresetGroup(_target, tile.GroupName).HasValue;
             var baseText = copyable ? GroupShortLabel(tile.GroupName) + "「" + tile.Label + "」" + UiText.GateStartFrom : "";
-            var sig = baseText + "|" + _customDiffers;
+            var sig = baseText + "|" + _customDiffers + "|" + (tile != null ? tile.RelPath : "");
             if (sig == _sigGate) return false;
             _sigGate = sig;
             _gateContinue.text = _customDiffers ? UiText.GateContinue : UiText.GateContinue + UiText.GateContinueNone;
@@ -148,6 +196,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _gateStart.text = baseText;
             Show(_gateStart, copyable);
             _gateDefault.EnableInClassList("chct-btn--big", !copyable);
+            SyncGateExtras(tile, copyable);
             return true;
         }
 
@@ -177,12 +226,13 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             var changed = false;
             var modes = _target.AvailableModes.ToList();
-            var ms = string.Join(",", modes.Select(m => ((int)m).ToString()));
+            var ms = string.Join(",", modes.Select(m => ((int)m).ToString())) + (_modesLocked ? "|" + (int)_mode : "");
             if (ms != _sigModes)
             {
                 _sigModes = ms;
                 _sigModeState = null;
-                BuildModes(modes);
+                if (_modesLocked) BuildLockedMode();
+                else BuildModes(modes);
                 changed = true;
             }
             var mstate = ((int)_mode).ToString();
@@ -222,6 +272,15 @@ namespace AtelierCloveria.CustomHairColorTool
             _modesHost.Add(box);
         }
 
+        void BuildLockedMode()
+        {
+            _modesHost.Clear();
+            _modeEls.Clear();
+            var name = Strong(ColoringModes.Get(_mode).Label);
+            name.tooltip = UiText.ModesLocked;
+            _modesHost.Add(name);
+        }
+
         void OnModeClicked(ColoringMode m)
         {
             if (_target == null || !_target.IsValid || !_customOn || _mode == m) return;
@@ -233,8 +292,9 @@ namespace AtelierCloveria.CustomHairColorTool
         bool SyncParts()
         {
             var changed = false;
-            var parts = IsGradientMode ? new List<int>() : VisibleParts(_mode);
-            var ps = ((int)_mode) + ":" + string.Join(",", parts.Select(p => p.ToString()));
+            var parts = IsGradientMode ? new List<int> { 0 } : VisibleParts(_mode);
+            var pins = CurrentPins != null;
+            var ps = ((int)_mode) + ":" + string.Join(",", parts.Select(p => p.ToString())) + (PaletteOn ? ":p" : "") + (pins ? ":d" : "");
             if (ps != _sigParts)
             {
                 _sigParts = ps;
@@ -243,71 +303,321 @@ namespace AtelierCloveria.CustomHairColorTool
                 BuildParts(parts);
                 changed = true;
             }
-            var pstate = _partIndex.ToString();
+            var noneSel = pins && _paintDefault;
+            var sel = IsGradientMode ? 0 : _partIndex;
+            var pstate = sel + (noneSel ? "n" : "") + (_rowFolded ? "f" : "");
             if (pstate != _sigPartState)
             {
                 _sigPartState = pstate;
-                foreach (var kv in _partEls) kv.Value.EnableInClassList("is-selected", kv.Key == _partIndex);
+                foreach (var kv in _partEls) kv.Value.EnableInClassList("is-selected", !noneSel && kv.Key == sel);
+                _noneRow?.EnableInClassList("is-selected", noneSel);
+                var open = noneSel ? _noneRow : _partEls.FirstOrDefault(kv => kv.Key == sel).Value;
+                foreach (var kv in _partEls) kv.Value.EnableInClassList("is-open", !_rowFolded && kv.Value == open);
+                _noneRow?.EnableInClassList("is-open", !_rowFolded && _noneRow == open);
+                var selKey = noneSel ? -1 : sel;
+                foreach (var kv in _partArrows) kv.Value.text = kv.Key == selKey && !_rowFolded ? "▾" : "▸";
+                PlaceOpenBox(open);
+                Show(_openBox, !_rowFolded);
+                Show(_openColor, !noneSel);
+                Show(_noneRowNote, noneSel);
                 changed = true;
             }
             // 色が変わったときだけ描き直す（リングをドラッグしている間も追いつく）
-            var cs = StripSignature(parts);
+            var cs = IsGradientMode ? StripSignature(VisibleParts(_mode)) + Grad(_mode, 0).Split.ToString("F3") + Grad(_mode, 0).Split1.ToString("F3") + Grad(_mode, 0).Split2.ToString("F3") : StripSignature(parts);
             if (cs != _sigStrips)
             {
                 _sigStrips = cs;
                 foreach (var d in _partDots) d.MarkDirtyRepaint();
                 foreach (var kv in _partEls)
                 {
-                    var clear = PartClear(_mode, kv.Key);
+                    var clear = IsGradientMode ? ModeAllNone : PartClear(_mode, kv.Key);
                     var dot = kv.Value.Q<VisualElement>(className: "chct-dot");
                     dot?.EnableInClassList("chct-dot--clear", clear);
                     kv.Value.tooltip = clear ? NoneSwatch.Label + "（" + NoneSwatch.Hint + "）" : "";
                 }
             }
+            SyncPartCounts(pins);
+            SyncPartTags();
+            SyncPaletteParts();
             return changed;
         }
 
         void BuildParts(List<int> parts)
         {
-            _partsHost.Clear();
+            foreach (var c in _partsHost.Children().ToList()) if (c != _openBox) c.RemoveFromHierarchy();
             _partEls.Clear();
             _partDots.Clear();
-            Show(_partsHost, parts.Count >= 2);
-            if (parts.Count < 2) return;
-            var row = new VisualElement();
-            row.AddToClassList("chct-colors");
+            _partCounts.Clear();
+            _partTags.Clear();
+            _partArrows.Clear();
+            _rowFolded = false;
+            _noneRow = null;
             var mode = _mode;
             foreach (var i in parts)
             {
                 var idx = i;
-                var item = new VisualElement();
-                item.AddToClassList("chct-color");
-                var dot = new VisualElement();
-                dot.AddToClassList("chct-dot");
-                var paint = new PaintBox { Painter = (r, add) => PaintPart(mode, idx, r, add) };
-                paint.AddToClassList("chct-fill");
-                dot.Add(paint);
-                item.Add(dot);
-                _partDots.Add(paint);
-                var name = new Label(PartLabel(mode, idx));
-                name.AddToClassList("chct-color__name");
-                name.AddToClassList(HeadingClass);
-                item.Add(name);
-                item.AddManipulator(new Clickable(() => OnPartClicked(idx)));
+                var item = IsGradientMode
+                    ? PartRow(PaintLabel(idx), (r, add) => PaintGradientRow(mode, r, add), idx)
+                    : PartRow(PaintLabel(idx), (r, add) => PaintPart(mode, idx, r, add), idx);
                 _partEls.Add(new KeyValuePair<int, VisualElement>(idx, item));
-                row.Add(item);
+                _partsHost.Add(item);
             }
-            _partsHost.Add(row);
+            if (CurrentPins != null)
+            {
+                _noneRow = PartRow(NoneLabel, (r, add) => add(r, OriginalHairColor), -1);
+                _partsHost.Add(_noneRow);
+            }
+            if (PaletteOn)
+            {
+                var plus = new VisualElement { tooltip = "色を足す" };
+                plus.AddToClassList("chct-color");
+                plus.AddToClassList("chct-color--add");
+                var mark = new Label("＋ 色を足す");
+                mark.AddToClassList("chct-color__name");
+                mark.AddToClassList(HeadingClass);
+                plus.Add(mark);
+                plus.AddManipulator(new Clickable(OnPaletteAddClicked));
+                _partsHost.Add(plus);
+            }
+        }
+
+        VisualElement PartRow(string label, System.Action<Rect, System.Action<Rect, Color>> painter, int index)
+        {
+            var item = new VisualElement();
+            item.AddToClassList("chct-color");
+            var dot = new VisualElement();
+            dot.AddToClassList("chct-dot");
+            var paint = new PaintBox { Painter = painter };
+            paint.AddToClassList("chct-fill");
+            dot.Add(paint);
+            item.Add(dot);
+            _partDots.Add(paint);
+            var name = new Label(label);
+            name.AddToClassList("chct-color__name");
+            name.AddToClassList(HeadingClass);
+            item.Add(name);
+            var count = new Label("");
+            count.AddToClassList("chct-color__count");
+            item.Add(count);
+            _partCounts.Add(new KeyValuePair<int, Label>(index, count));
+            if (index >= 0)
+            {
+                var grad = Tag("グラデ", () => OnGradTagClicked(index));
+                item.Add(grad);
+                _partTags.Add(new KeyValuePair<int, Label[]>(index, new[] { grad }));
+            }
+            var arrow = new Label("▸");
+            arrow.AddToClassList("chct-color__arrow");
+            item.Add(arrow);
+            _partArrows.Add(new KeyValuePair<int, Label>(index, arrow));
+            item.AddManipulator(new Clickable(() => OnPartRowClicked(index)));
+            return item;
+        }
+
+        static Label Tag(string text, System.Action onClick)
+        {
+            var t = new Label(text);
+            t.AddToClassList("chct-tag");
+            t.AddToClassList(HeadingClass);
+            t.AddManipulator(new Clickable(onClick));
+            return t;
+        }
+
+        void PaintGradientRow(ColoringMode mode, Rect r, System.Action<Rect, Color> add)
+        {
+            var g = PreviewGradient(ShapeOf(mode, 0));
+            Slices(r, 24, i => OverHair(g.Evaluate((i + 0.5f) / 24f)), add);
+        }
+
+        void PlaceOpenBox(VisualElement row)
+        {
+            if (row == null || row.parent != _partsHost) return;
+            if (_partsHost.IndexOf(_openBox) == _partsHost.IndexOf(row) + 1) return;
+            _openBox.PlaceInFront(row);
+        }
+
+        int RowCount(int color)
+        {
+            if (PaletteOn && _paletteCounts != null && _paletteCounts.Length > 0)
+            {
+                var at = color < 0 ? PaletteColors : color;
+                return at < _paletteCounts.Length ? _paletteCounts[at] : 0;
+            }
+            var c = _pickCounts ?? new int[5];
+            if (color < 0) return c[2];
+            if (PaintPick) return c[0];
+            return color == 2 ? c[4] : color < 2 ? c[color] : 0;
+        }
+
+        void SyncPartCounts(bool pins)
+        {
+            foreach (var kv in _partCounts)
+            {
+                var on = pins && RowPaintable(kv.Key);
+                kv.Value.text = on ? RowCount(kv.Key) + " 本" : "";
+                Show(kv.Value, on);
+            }
+        }
+
+        bool GradTagShown(int color) => !IsGradientMode && CurrentGrad != null && color < CurrentGrad.ColorCount;
+
+        void SyncPartTags()
+        {
+            foreach (var kv in _partTags)
+            {
+                var grad = GradTagShown(kv.Key);
+                Show(kv.Value[0], grad);
+                kv.Value[0].EnableInClassList("is-on", grad && IsColorGradOnFor(_mode, kv.Key));
+            }
+        }
+
+        void SelectRow(int index)
+        {
+            if (index < 0)
+            {
+                if (CurrentPins == null || _paintDefault) return;
+                if (!_picking) Undo.RecordObject(this, HairColorCore.UndoLabel);
+                _paintDefault = true;
+                return;
+            }
+            if (_paintDefault)
+            {
+                if (!_picking) Undo.RecordObject(this, HairColorCore.UndoLabel);
+                _paintDefault = false;
+            }
+            if (IsGradientMode || _partIndex == index) return;
+            _codeText = null;
+            GUIUtility.keyboardControl = 0;
+            if (!_picking)
+            {
+                SetPart(index);
+                return;
+            }
+            _partIndex = index;
+            _stopIndex = 0;
+            Refresh();
+        }
+
+        void OnPartRowClicked(int index)
+        {
+            if (_target == null || !_target.IsValid || !_customOn) return;
+            var noneSel = CurrentPins != null && _paintDefault;
+            var selected = index < 0 ? noneSel : !noneSel && (IsGradientMode ? index == 0 : index == _partIndex);
+            if (selected)
+            {
+                _rowFolded = !_rowFolded;
+                SyncUI(false);
+                return;
+            }
+            _rowFolded = false;
+            OnPartClicked(index);
+        }
+
+        void OnCustomTabClicked(bool glow)
+        {
+            if (_glowTab == glow) return;
+            if (glow && _picking) StopPicking();
+            _glowTab = glow;
+            SyncUI(false);
+        }
+
+        VisualElement BuildGlowList()
+        {
+            var card = Card(null);
+            _glowAllButton = MakeButton("全部発光させる", null, OnGlowAllClicked);
+            card.Add(_glowAllButton);
+            _glowListRows = new VisualElement();
+            _glowListRows.AddToClassList("chct-colors");
+            card.Add(_glowListRows);
+            return card;
+        }
+
+        List<int> GlowListParts => IsGradientMode ? new List<int> { 0 } : VisibleParts(_mode);
+
+        void SyncGlowList()
+        {
+            var parts = GlowListParts;
+            var sig = (int)_mode + ":" + string.Join(",", parts.Select(p => p.ToString()));
+            if (sig != _sigGlowList)
+            {
+                _sigGlowList = sig;
+                _glowListRows.Clear();
+                _glowListButtons.Clear();
+                var mode = _mode;
+                foreach (var i in parts)
+                {
+                    var idx = i;
+                    var row = new VisualElement();
+                    row.AddToClassList("chct-color");
+                    row.AddToClassList("chct-glow-row");
+                    var dot = new VisualElement();
+                    dot.AddToClassList("chct-dot");
+                    var paint = new PaintBox { Painter = IsGradientMode ? (System.Action<Rect, System.Action<Rect, Color>>)((r, add) => PaintGradientRow(mode, r, add)) : (r, add) => PaintPart(mode, idx, r, add) };
+                    paint.AddToClassList("chct-fill");
+                    dot.Add(paint);
+                    row.Add(dot);
+                    var name = new Label(PaintLabel(idx));
+                    name.AddToClassList("chct-color__name");
+                    name.AddToClassList(HeadingClass);
+                    row.Add(name);
+                    var button = MakeButton("発光させる", "chct-glow-btn", () => OnGlowTagClicked(idx));
+                    row.Add(button);
+                    _glowListButtons.Add(new KeyValuePair<int, Label>(idx, button));
+                    _glowListRows.Add(row);
+                }
+            }
+            var shown = 0;
+            var lit = 0;
+            foreach (var kv in _glowListButtons)
+            {
+                var on = GlowTagShown(kv.Key);
+                Show(kv.Value.parent, on);
+                if (!on) continue;
+                shown++;
+                var l = GlowTagLit(kv.Key);
+                if (l) lit++;
+                kv.Value.EnableInClassList("is-on", l);
+                kv.Value.parent.Q<PaintBox>().MarkDirtyRepaint();
+            }
+            _glowAllButton.text = shown > 0 && lit == shown ? "全部の発光をやめる" : "全部発光させる";
+            Show(_glowAllButton, shown >= 2);
+        }
+
+        void OnGlowAllClicked()
+        {
+            if (_target == null || !_target.IsValid || !_customOn) return;
+            var parts = GlowListParts.Where(GlowTagShown).ToList();
+            if (parts.Count == 0) return;
+            if (parts.All(GlowTagLit)) TurnOffGlow();
+            else if (!GlowPerColor) TurnOnColorGlow(null);
+            else if (_colorGlowOn) SetColorGlowColors(parts);
+            else TurnOnColorGlow(parts);
+            SyncUI(false);
         }
 
         void OnPartClicked(int index)
         {
-            if (_target == null || !_target.IsValid || !_customOn || _partIndex == index) return;
-            SetPart(index);
+            if (_target == null || !_target.IsValid || !_customOn) return;
+            SelectRow(index);
             SyncUI(false);
+            SceneView.RepaintAll();
         }
 
-        // メッシュ調整の「デフォルトの髪にする」の丸と同じ色
+        void OnGradTagClicked(int color)
+        {
+            if (_target == null || !_target.IsValid || !_customOn || !GradTagShown(color)) return;
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
+            var group = Undo.GetCurrentGroup();
+            SelectRow(color);
+            _rowFolded = false;
+            ToggleColorGrad(!IsColorGradOnFor(_mode, color));
+            Undo.CollapseUndoOperations(group);
+            SyncUI(false);
+            MarkImguiDirty();
+        }
+
+        // 「デフォルトの髪」の行の丸の色
         static readonly Color OriginalHairColor = new Color32(0xC9, 0xA2, 0x7A, 0xFF);
 
         // PaintBox は a を 1 にして描くため、ここで混ぜる
@@ -389,100 +699,18 @@ namespace AtelierCloveria.CustomHairColorTool
             return sb.ToString();
         }
 
-        // ---- 下のタブ ----
-        // 古い Prefab の単色は「色」だけのため、タブの帯ごと隠れる
-        List<SubTab> AvailableSubTabs()
-        {
-            var list = new List<SubTab> { SubTab.Color };
-            if (_target == null || !_target.IsValid) return list;
-            if (CurrentPins != null) list.Add(SubTab.Strand);
-            if (CurrentGlow != null) list.Add(SubTab.Glow);
-            return list;
-        }
-
-        // 覚えたタブが今のモードに無ければ「色」を出す（覚えた値は書き換えない）
-        // EditorPrefs に「グラデ」（1）が残っている人もここで「色」に倒れる
-        SubTab ShownSubTab => AvailableSubTabs().Contains(_subTab) ? _subTab : SubTab.Color;
-
-        static string SubTabLabel(SubTab t, ColoringMode mode)
-        {
-            switch (t)
-            {
-                case SubTab.Strand: return StrandTabLabel(mode);
-                case SubTab.Glow: return UiText.SubGlow;
-                default: return UiText.SubColor;
-            }
-        }
-
-        bool SyncSubTabs()
-        {
-            var changed = false;
-            var list = AvailableSubTabs();
-            var sig = (int)_mode + ":" + string.Join(",", list.Select(t => ((int)t).ToString()));
-            if (sig != _sigSubTabs)
-            {
-                _sigSubTabs = sig;
-                _sigSubState = null;
-                _subTabsRow.Clear();
-                _subTabEls.Clear();
-                foreach (var t in list)
-                {
-                    var tab = t;
-                    var el = new Label(SubTabLabel(t, _mode));
-                    el.AddToClassList("chct-subtab");
-                    el.AddToClassList(HeadingClass);
-                    el.AddManipulator(new Clickable(() => OnSubTabClicked((int)tab)));
-                    _subTabsRow.Add(el);
-                    _subTabEls.Add(new KeyValuePair<SubTab, VisualElement>(t, el));
-                }
-                Show(_subTabsRow, list.Count >= 2);
-                changed = true;
-            }
-            var shown = ShownSubTab;
-            var st = ((int)shown).ToString();
-            if (st != _sigSubState)
-            {
-                _sigSubState = st;
-                foreach (var kv in _subTabEls) kv.Value.EnableInClassList("is-selected", kv.Key == shown);
-                changed = true;
-            }
-            return changed;
-        }
-
-        void OnSubTabClicked(int tab)
-        {
-            var t = tab >= 0 && tab <= 3 ? (SubTab)tab : SubTab.Color;
-            if (_subTab == t) return;
-            _subTab = t;
-            SaveUiPrefs();
-            SyncUI(false);
-        }
-
         // ---- グラデ ----
         VisualElement BuildGradHead()
         {
             var head = new VisualElement();
             head.AddToClassList("chct-grad-head");
 
-            _gradToggleRow = Row("chct-switch-row");
-            _gradToggleText = new Label("");
-            _gradToggleText.AddToClassList("chct-switch-row__text");
-            _gradToggleRow.Add(_gradToggleText);
-            _gradSwitch = new VisualElement();
-            _gradSwitch.AddToClassList("chct-switch");
-            var knob = new VisualElement();
-            knob.AddToClassList("chct-switch__knob");
-            _gradSwitch.Add(knob);
-            _gradToggleRow.Add(_gradSwitch);
-            _gradToggleRow.AddManipulator(new Clickable(OnGradToggleClicked));
-            head.Add(_gradToggleRow);
-
             _gradBody = new VisualElement();
             head.Add(_gradBody);
 
             // 「2色／3色」の並びと理由がつながるよう「根元から毛先へ」を添える
             var count = Row("chct-row--wrap");
-            var lab = new Label("色の数");
+            var lab = _gradCountLabel = new Label("色の数");
             lab.AddToClassList("chct-lab");
             lab.AddToClassList("chct-lab--auto");
             count.Add(lab);
@@ -546,10 +774,15 @@ namespace AtelierCloveria.CustomHairColorTool
                 _gradStopPaints[i] = paint;
                 marks.Insert(i, swatch);
             }
-            _gradMixedNote = Note("パーツごとに位置が違います。印を動かすと全部そろいます。");
-            _gradBody.Add(_gradMixedNote);
+            _gradPartsFold = new Label("");
+            _gradPartsFold.AddToClassList("chct-parts-fold");
+            _gradPartsFold.AddToClassList(HeadingClass);
+            _gradPartsFold.AddManipulator(new Clickable(OnGradPartsFoldClicked));
+            _gradBody.Add(_gradPartsFold);
             _gradPartsBox = BuildGradParts();
             _gradBody.Add(_gradPartsBox);
+            _gradCopy = MakeButton("このグラデをほかの色へ ▾", null, OnCopyGradClicked);
+            _gradBody.Add(_gradCopy);
 
 
             var sep = new VisualElement();
@@ -563,37 +796,131 @@ namespace AtelierCloveria.CustomHairColorTool
             var box = new VisualElement();
             box.AddToClassList("chct-grad-parts");
             _gradPartsRow = new VisualElement();
-            _gradPartsRow.AddToClassList("chct-chips");
+            _gradPartsRow.AddToClassList("chct-part-rows");
             box.Add(_gradPartsRow);
-            _gradPartsAllNote = Note("耳や前髪だけ境目を変えたい→各パーツを選択し印を動かす。\n全部同時に動かしたい→全パーツを選択し動かす。");
-            box.Add(_gradPartsAllNote);
+            _gradSameColors = MakeButton(UiText.SameColors, null, OnSameColorsClicked);
+            box.Add(_gradSameColors);
+            _gradPickSame = MakeButton("", null, OnGradPickStartClicked);
+            box.Add(_gradPickSame);
+            _gradPickBar = Row("chct-row--buttons");
+            _gradPickApply = MakeButton("", null, OnGradPickApplyClicked);
+            _gradPickBar.Add(_gradPickApply);
+            _gradPickBar.Add(MakeButton("やめる", null, OnGradPickCancelClicked));
+            box.Add(_gradPickBar);
             _gradEven = MakeButton(UiText.ResetSplits, null, OnEvenSplitsClicked);
             box.Add(_gradEven);
             return box;
         }
 
-        // 「色」のタブのときだけ呼ぶ
+        VisualElement GradPartRow(int index, string label)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("chct-part-row");
+            var check = new VisualElement();
+            check.AddToClassList("chct-part-check");
+            check.style.display = DisplayStyle.None;
+            row.Add(check);
+            var mark = new VisualElement();
+            mark.AddToClassList("chct-part-mark");
+            row.Add(mark);
+            var name = new Label(label);
+            name.AddToClassList("chct-part-row__name");
+            name.tooltip = label;
+            name.AddToClassList(HeadingClass);
+            row.Add(name);
+            if (index >= 0)
+            {
+                var bar = new VisualElement();
+                bar.AddToClassList("chct-part-bar");
+                var paint = new PaintBox { Painter = (r, add) => PaintPartBar(index, r, add) };
+                paint.AddToClassList("chct-fill");
+                bar.Add(paint);
+                row.Add(bar);
+                var flip = new Label("⇄") { tooltip = UiText.FlipGrad };
+                flip.AddToClassList("chct-part-flip");
+                flip.AddManipulator(new Clickable(() => OnPartFlipClicked(index)));
+                row.Add(flip);
+                row.RegisterCallback<PointerEnterEvent>(_ => HoverGradPart(index, true));
+                row.RegisterCallback<PointerLeaveEvent>(_ => HoverGradPart(index, false));
+            }
+            row.AddManipulator(new Clickable(() => OnGradPartRowClicked(index)));
+            _gradPartEls.Add(new KeyValuePair<int, VisualElement>(index, row));
+            return row;
+        }
+
+        void PaintPartBar(int index, Rect r, System.Action<Rect, Color> add)
+        {
+            if (_target == null || !_target.IsValid || !GradEditing) return;
+            var decals = GradDecals;
+            var d = index >= 0 && index < decals.Count ? decals[index] : null;
+            if (d == null) return;
+            var g = PreviewGradient(PartShape(d, Grad(_mode, GradColor)));
+            var flipped = HairColorCore.IsDecalFlipped(d, _target.Avatar);
+            Slices(r, 24, i =>
+            {
+                var t = (i + 0.5f) / 24f;
+                return OverHair(g.Evaluate(flipped ? 1f - t : t));
+            }, add);
+        }
+
+        void OnGradPartRowClicked(int index)
+        {
+            if (_target == null || !_target.IsValid || !_customOn) return;
+            var decals = GradDecals;
+            var d = index >= 0 && index < decals.Count ? decals[index] : null;
+            if (_gradPickMode)
+            {
+                if (d == null || d == SelectedGradDecal) return;
+                if (!_gradPicked.Remove(d)) _gradPicked.Add(d);
+                SyncUI(false);
+                return;
+            }
+            OnGradPartClicked(index);
+        }
+
+        void OnPartFlipClicked(int index)
+        {
+            var decals = GradDecals;
+            var d = index >= 0 && index < decals.Count ? decals[index] : null;
+            if (_target == null || !_target.IsValid || !_customOn || d == null) return;
+            FlipGradPart(d);
+            SyncUI(false);
+        }
+
+        void OnGradPickStartClicked()
+        {
+            if (SelectedGradDecal == null) return;
+            _gradPickMode = true;
+            _gradPicked.Clear();
+            SyncUI(false);
+        }
+
+        void OnGradPickApplyClicked()
+        {
+            if (_target == null || !_target.IsValid || !_customOn || _gradPicked.Count == 0) return;
+            MatchGradColors(_gradPicked.ToList());
+            _gradPickMode = false;
+            _gradPicked.Clear();
+            SyncUI(false);
+            MarkImguiDirty();
+        }
+
+        void OnGradPickCancelClicked()
+        {
+            _gradPickMode = false;
+            _gradPicked.Clear();
+            SyncUI(false);
+        }
+
         bool SyncGradPanel()
         {
             var changed = false;
-            var headOn = GradHeadAvailable;
             var editing = GradEditing;
+            var headOn = GradHeadAvailable && editing;
             if (_gradHead.style.display != (headOn ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
-            if (_gradPartsBox.style.display != (editing ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
             Show(_gradHead, headOn);
-            Show(_gradPartsBox, editing);
             if (!headOn) return changed;
 
-            var toggleAvail = !IsGradientMode && CurrentGrad != null && _partIndex < CurrentGrad.ColorCount;
-            Show(_gradToggleRow, toggleAvail);
-            if (toggleAvail)
-            {
-                _gradToggleText.text = "グラデーションにする"; // 1色目・2色目は上の丸で見えている
-                _gradToggleRow.EnableInClassList("is-on", ColorGradOn);
-            }
-            if (_gradBody.style.display != (editing ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
-            Show(_gradBody, editing);
-            if (!editing) return changed;
 
             var g = Grad(_mode, GradColor);
             _gradCount2.EnableInClassList("is-selected", !g.Three);
@@ -613,23 +940,51 @@ namespace AtelierCloveria.CustomHairColorTool
                 _sigGradParts = names;
                 _gradPartsRow.Clear();
                 _gradPartEls.Clear();
-                var all = Chip("全パーツ", () => OnGradPartClicked(-1));
-                _gradPartsRow.Add(all);
-                _gradPartEls.Add(new KeyValuePair<int, VisualElement>(-1, all));
+                _gradPicked.Clear();
+                _gradPickMode = false;
+                _gradPartsRow.Add(GradPartRow(-1, "全パーツ"));
                 // Hierarchy の名前のまま（言い換えると辞書に無い名前で日本語とまざる）
-                for (var i = 0; i < decals.Count; i++)
-                {
-                    var idx = i;
-                    var chip = Chip(decals[i] != null ? decals[i].name : "", () => OnGradPartClicked(idx));
-                    _gradPartsRow.Add(chip);
-                    _gradPartEls.Add(new KeyValuePair<int, VisualElement>(i, chip));
-                }
+                for (var i = 0; i < decals.Count; i++) _gradPartsRow.Add(GradPartRow(i, decals[i] != null ? decals[i].name : ""));
                 changed = true;
             }
             Show(_gradPartsRow, decals.Count >= 2);
-            Show(_gradPartsAllNote, decals.Count >= 2);
-            foreach (var kv in _gradPartEls) kv.Value.EnableInClassList("is-selected", kv.Key == _gradPartIndex);
+            var several = decals.Count >= 2;
+            var sel = SelectedGradDecal;
+            var foldText = sel != null ? "パーツ：" + sel.name : "パーツごとに変える";
+            if (sel == null && (GradMixed || GradColorsMixed)) foldText += "（パーツごとに違います）";
+            _gradPartsFold.text = foldText + (_gradPartsOpen ? " ▾" : " ▸");
+            var boxOn = !several || _gradPartsOpen;
+            if (_gradPartsFold.style.display != (several ? DisplayStyle.Flex : DisplayStyle.None) || _gradPartsBox.style.display != (boxOn ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
+            Show(_gradPartsFold, several);
+            Show(_gradPartsBox, boxOn);
+            var copyOn = GradCopyAvailable;
+            if (_gradCopy.style.display != (copyOn ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
+            Show(_gradCopy, copyOn);
+            if (sel == null) _gradPickMode = false;
+            if (!_gradPickMode) _gradPicked.Clear();
+            foreach (var kv in _gradPartEls)
+            {
+                var row = kv.Value;
+                var d = kv.Key >= 0 && kv.Key < decals.Count ? decals[kv.Key] : null;
+                row.EnableInClassList("is-selected", kv.Key == _gradPartIndex);
+                var check = row.Q(className: "chct-part-check");
+                Show(check, _gradPickMode && d != null && d != sel);
+                check.EnableInClassList("is-on", d != null && _gradPicked.Contains(d));
+                var flip = row.Q<Label>(className: "chct-part-flip");
+                flip?.EnableInClassList("is-on", d != null && HairColorCore.IsDecalFlipped(d, _target.Avatar));
+                row.Q<PaintBox>()?.MarkDirtyRepaint();
+            }
+            var pickOn = sel != null && several;
+            _gradPickSame.text = sel != null ? "選んだパーツを" + sel.name + "と同じ色にする" : "";
+            _gradPickApply.text = sel != null ? sel.name + "と同じ色にする" : "";
+            _gradPickApply.SetEnabled(_gradPicked.Count > 0);
+            Show(_gradPickSame, pickOn && !_gradPickMode);
+            Show(_gradPickBar, pickOn && _gradPickMode);
             _gradEven.SetEnabled(!SplitsAtDefault);
+            var colorsMixed = GradColorsMixed;
+            if (_gradSameColors.style.display != (colorsMixed ? DisplayStyle.Flex : DisplayStyle.None)) changed = true;
+            Show(_gradSameColors, colorsMixed);
+            SyncGradExtras();
 
             var bs = GradBarSignature();
             if (bs != _sigGradBar)
@@ -686,7 +1041,6 @@ namespace AtelierCloveria.CustomHairColorTool
                 Show(_gradMarkPcts[i], !near || i == _lastMark);
             }
             if (three) _gradStops[1].style.left = Length.Percent((SplitMark(0) + SplitMark(1)) * 50f);
-            Show(_gradMixedNote, mixed);
             return changed;
         }
 
@@ -739,10 +1093,9 @@ namespace AtelierCloveria.CustomHairColorTool
             OnStopClicked(stop);
         }
 
-        void OnGradToggleClicked()
+        void OnGradPartsFoldClicked()
         {
-            if (_target == null || !_target.IsValid || !_customOn || IsGradientMode || CurrentGrad == null || _partIndex >= CurrentGrad.ColorCount) return;
-            ToggleColorGrad(!ColorGradOn);
+            _gradPartsOpen = !_gradPartsOpen;
             SyncUI(false);
         }
 
@@ -772,6 +1125,7 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             if (_target == null || !_target.IsValid || !_customOn) return;
             SelectGradPart(index);
+            FlashGradPart(index);
             SyncUI(false);
             MarkImguiDirty();
         }
@@ -782,161 +1136,47 @@ namespace AtelierCloveria.CustomHairColorTool
             SyncUI(false);
         }
 
-        // ---- メッシュ調整・毛束調整 ----
+        void OnSameColorsClicked()
+        {
+            MatchGradColors();
+            SyncUI(false);
+            MarkImguiDirty();
+        }
+
         VisualElement BuildStrandPanel()
         {
-            var card = Card(null);
+            var card = new VisualElement();
             card.AddToClassList("chct-strand");
-            _strandStart = MakeButton("シーン上で毛束を選ぶ", "chct-btn--big", OnStrandStartClicked);
+            _strandStart = MakeButton("髪をクリックして塗る", "chct-btn--big", OnStrandStartClicked);
             card.Add(_strandStart);
-
-            var actions = Row("chct-actions");
-            _strandActions = actions;
-            _strandSwap = new Label("色を入れ替える");
-            var swap = ActionButton(_strandSwap, out var dots);
-            _strandDotA = HairDot(0);
-            _strandDotB = HairDot(1);
-            _strandDotC = HairDot(2);
-            dots.Add(_strandDotA);
-            _strandArrow = new Label("⇄");
-            _strandArrow.AddToClassList("chct-action__arrow");
-            dots.Add(_strandArrow);
-            dots.Add(_strandDotB);
-            _strandArrowC = new Label("→");
-            _strandArrowC.AddToClassList("chct-action__arrow");
-            dots.Add(_strandArrowC);
-            dots.Add(_strandDotC);
-            swap.AddManipulator(new Clickable(() => OnPickActionClicked((int)PickAction.Swap)));
-            actions.Add(swap);
-            _strandUnpaint = new Label("デフォルトの髪にする");
-            var unpaint = ActionButton(_strandUnpaint, out var dots2);
-            _strandDotA2 = Dot();
-            _strandDotA2.style.backgroundColor = OriginalHairColor;
-            dots2.Add(_strandDotA2);
-            unpaint.AddManipulator(new Clickable(() => OnPickActionClicked((int)PickAction.Unpaint)));
-            actions.Add(unpaint);
-            card.Add(actions);
-
-            var counts = Row("chct-counts");
-            for (var i = 0; i < 4; i++)
-            {
-                var box = new VisualElement();
-                box.AddToClassList("chct-count");
-                _strandCountNums[i] = new Label("0");
-                _strandCountNums[i].AddToClassList("chct-count__num");
-                _strandCountNums[i].AddToClassList(HeadingClass);
-                _strandCountNames[i] = new Label("");
-                _strandCountNames[i].AddToClassList("chct-count__name");
-                box.Add(_strandCountNums[i]);
-                box.Add(_strandCountNames[i]);
-                _strandCountBoxes[i] = box;
-                counts.Add(box);
-            }
-            card.Add(counts);
-            _strandCut = Note("");
-            card.Add(_strandCut);
             _strandMessage = new Label("");
             _strandMessage.AddToClassList("chct-info");
+            _strandMessage.style.display = DisplayStyle.None;
             card.Add(_strandMessage);
-            _strandReset = MakeButton("", null, OnStrandResetClicked);
-            card.Add(_strandReset);
+
+            card.Add(BuildPaletteStrand());
             return card;
         }
 
-        static VisualElement ActionButton(Label name, out VisualElement dots)
+        VisualElement BuildStrandFoot()
         {
-            var b = new VisualElement();
-            b.AddToClassList("chct-action");
-            dots = new VisualElement();
-            dots.AddToClassList("chct-action__dots");
-            b.Add(dots);
-            name.AddToClassList("chct-action__name");
-            name.AddToClassList(HeadingClass);
-            b.Add(name);
-            return b;
+            var foot = new VisualElement();
+            _strandReset = MakeButton("", null, OnStrandResetClicked);
+            foot.Add(_strandReset);
+            return foot;
         }
 
-        static VisualElement Dot()
-        {
-            var d = new VisualElement();
-            d.AddToClassList("chct-action__dot");
-            return d;
-        }
-
-        VisualElement HairDot(int index)
-        {
-            var d = Dot();
-            var paint = new PaintBox { Painter = (r, add) => PaintPartOnHair(_mode, index, r, add) };
-            paint.AddToClassList("chct-fill");
-            d.Add(paint);
-            return d;
-        }
-
-        void PaintPartOnHair(ColoringMode mode, int index, Rect r, System.Action<Rect, Color> add)
-        {
-            if (!ColoringModes.Get(mode).IsGradient && IsColorGradOnFor(mode, index))
-            {
-                PaintPart(mode, index, r, add);
-                return;
-            }
-            var st = State(mode, index);
-            add(r, st.Clear ? OriginalHairColor : st.Color);
-        }
-
-        // 毛束調整（PinKind.Paint）はクリック＝塗る ⇄ デフォルトの髪のため、2択・色の丸・2色目の枠を出さない
         void SyncStrandPanel()
         {
-            var ps = CurrentPins;
-            var paint = ps != null && ps.Kind == PinKind.Paint;
-            var three = !paint && ps != null && ps.ColorCount > 2;
-            Show(_strandActions, !paint);
-            if (!paint)
-            {
-                _strandSwap.parent.EnableInClassList("is-selected", _pickAction == PickAction.Swap);
-                _strandUnpaint.parent.EnableInClassList("is-selected", _pickAction == PickAction.Unpaint);
-                // 本数は目印の数のため変えない
-                var clearA = PartClear(_mode, 0);
-                var clearB = PartClear(_mode, 1);
-                _strandDotA.Q<PaintBox>().MarkDirtyRepaint();
-                _strandDotB.Q<PaintBox>().MarkDirtyRepaint();
-                _strandDotA.EnableInClassList("chct-dot--clear", clearA);
-                _strandDotB.EnableInClassList("chct-dot--clear", clearB);
-                _strandSwap.text = three ? "色を回す" : "色を入れ替える";
-                _strandArrow.text = three ? "→" : "⇄";
-                Show(_strandArrowC, three);
-                Show(_strandDotC, three);
-                if (three)
-                {
-                    _strandDotC.Q<PaintBox>().MarkDirtyRepaint();
-                    _strandDotC.EnableInClassList("chct-dot--clear", PartClear(_mode, 2));
-                }
-            }
-            _strandStart.text = _picking ? "毛束選びを完了（Esc）" : "シーン上で毛束を選ぶ";
+            _strandStart.text = _picking ? "塗り終わる（Esc）" : "髪をクリックして塗る";
             _strandStart.EnableInClassList("chct-btn--big", !_picking);
             _strandStart.EnableInClassList("chct-btn--soft", _picking);
-            var c = _pickCounts ?? new int[5];
-            for (var i = 0; i < 4; i++)
-            {
-                var k = StrandCountIndex[i];
-                Show(_strandCountBoxes[i], paint ? i == 0 || i == 3 : i != 2 || three);
-                _strandCountNums[i].text = (k < c.Length ? c[k] : 0).ToString();
-                if (paint) _strandCountNames[i].text = i == 0 ? "塗る" : "デフォルトの髪";
-                else _strandCountNames[i].text = i < 3 ? PartLabel(_mode, i) + (PartClear(_mode, i) ? "（" + NoneSwatch.Label + "）" : "") : "デフォルトの髪";
-            }
-            var cut = c.Length > 3 ? c[3] : 0;
-            _strandCut.text = cut > 0 ? "真ん中で分かれる毛束 " + cut + " 本（ここでは変えられません）" : "";
-            Show(_strandCut, cut > 0);
             var msg = FreshPickMessage;
             _strandMessage.text = msg ?? "";
             Show(_strandMessage, msg != null);
-            _strandReset.text = StrandTabLabel(_mode) + "前に戻す";
             _strandReset.SetEnabled(_pickDiffers);
-        }
-
-        void OnPickActionClicked(int action)
-        {
-            SetPickAction(action == 1 ? PickAction.Unpaint : PickAction.Swap);
-            SyncUI(false);
+            SyncPaletteStrand();
+            SyncStrandExtras();
         }
 
         void OnStrandStartClicked()
@@ -955,7 +1195,7 @@ namespace AtelierCloveria.CustomHairColorTool
         void OnBackClicked()
         {
             if (_target == null || !_target.IsValid || !_customOn) return;
-            LeaveCustom();
+            StopPicking();
             _topTab = TopTab.Pick;
             _topTabDecided = true;
             SaveUiPrefs();

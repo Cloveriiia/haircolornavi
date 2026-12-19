@@ -31,5 +31,10 @@ namespace AtelierCloveria.CustomHairColorTool
         public bool FlowReverse = false;
         public float FlowSpeed = 0f;
         public float PatternScale = 1f;
+
+        public bool TipFade = false;
+        public float TipFadeStart = 0f;
+        public bool TipFadeAuto = false;
+        public int[] ColorIndices = new int[0];
     }
 }

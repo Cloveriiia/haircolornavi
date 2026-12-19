@@ -20,7 +20,7 @@ namespace AtelierCloveria.CustomHairColorTool
     public static class ToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Tool";
-        public const string Version = "0.9.9";
+        public const string Version = "0.10.0";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string ShopUrl = "https://atelier-cloveria.booth.pm/";
@@ -65,61 +65,27 @@ namespace AtelierCloveria.CustomHairColorTool
         public static ColoringModeInfo Get(ColoringMode mode) => All.First(m => m.Mode == mode);
     }
 
-    public enum BlendPreset
+    public static class BlendKeys
     {
-        Strong = 0,
-        Natural = 1,
-        HueOnly = 2,
-        Overwrite = 3,
-    }
+        public const string Default = "LinearLight";
 
-    public static class BlendPresets
-    {
-        public static readonly BlendPreset[] Order = { BlendPreset.Strong, BlendPreset.Natural, BlendPreset.HueOnly, BlendPreset.Overwrite };
-
-        public static string Key(BlendPreset p)
+        public static readonly KeyValuePair<string, string>[][] Groups =
         {
-            switch (p)
-            {
-                case BlendPreset.Natural: return "SoftLight";
-                case BlendPreset.HueOnly: return "Hue";
-                case BlendPreset.Overwrite: return "Normal";
-                default: return "LinearLight";
-            }
-        }
-
-        public static string Label(BlendPreset p)
-        {
-            switch (p)
-            {
-                case BlendPreset.Natural: return "自然";
-                case BlendPreset.HueOnly: return "色相";
-                case BlendPreset.Overwrite: return "上書き";
-                default: return "しっかり";
-            }
-        }
-
-        public static BlendPreset? FromKey(string key)
-        {
-            foreach (var p in Order) if (Key(p) == key) return p;
-            return null;
-        }
-
-        // ライト系は分けて出す（明るい髪だと白っぽくなりやすいため）
-        public static readonly KeyValuePair<string, KeyValuePair<string, string>[]>[] MoreGroups =
-        {
-            Group("ライト系", More("Overlay", "オーバーレイ"), More("HardLight", "ハードライト"), More("VividLight", "ビビッドライト"), More("PinLight", "ピンライト")),
-            Group("そのほか", More("Color", "カラー"), More("Mul", "乗算"), More("Screen", "スクリーン")),
+            new[] { Item("Normal", "通常") },
+            new[] { Item("Mul", "乗算"), Item("ColorBurn", "焼きこみカラー"), Item("LinearBurn", "焼きこみ"), Item("DarkenOnly", "比較(暗)"), Item("DarkenColorOnly", "カラー比較(暗)") },
+            new[] { Item("Screen", "スクリーン"), Item("ColorDodge", "覆い焼カラー"), Item("ColorDodgeGlow", "覆い焼き発光"), Item("Addition", "加算-覆い焼き(リニア)"), Item("AdditionGlow", "加算発光"), Item("LightenOnly", "比較(明)"), Item("LightenColorOnly", "カラー比較(明)") },
+            new[] { Item("Overlay", "オーバーレイ"), Item("SoftLight", "ソフトライト"), Item("HardLight", "ハードライト"), Item("VividLight", "ビビッドライト"), Item("LinearLight", "リニアライト"), Item("PinLight", "ピンライト"), Item("HardMix", "ハードミックス") },
+            new[] { Item("Difference", "差の絶対値"), Item("Exclusion", "除外"), Item("Subtract", "減算"), Item("Divide", "除算") },
+            new[] { Item("Hue", "色相"), Item("Saturation", "彩度"), Item("Color", "カラー"), Item("Luminosity", "輝度") },
         };
 
-        static KeyValuePair<string, string> More(string key, string label) => new KeyValuePair<string, string>(key, label);
-        static KeyValuePair<string, KeyValuePair<string, string>[]> Group(string name, params KeyValuePair<string, string>[] items) => new KeyValuePair<string, KeyValuePair<string, string>[]>(name, items);
+        static readonly string[] LightKeys = { "Overlay", "HardLight", "VividLight", "PinLight" };
 
-        public static string MoreLabel(string key) => MoreGroups.SelectMany(g => g.Value).Where(p => p.Key == key).Select(p => p.Value).FirstOrDefault();
+        static KeyValuePair<string, string> Item(string key, string label) => new KeyValuePair<string, string>(key, label);
 
-        public static bool IsLight(string key) => MoreGroups[0].Value.Any(p => p.Key == key);
+        public static string Label(string key) => Groups.SelectMany(g => g).Where(p => p.Key == key).Select(p => p.Value).FirstOrDefault();
 
-        public static string MoreButtonLabel(string key) => (MoreLabel(key) ?? "その他") + " ▾";
+        public static bool IsLight(string key) => LightKeys.Contains(key);
     }
 
 #if !TTT_ABSENT
@@ -214,7 +180,7 @@ namespace AtelierCloveria.CustomHairColorTool
             if (selection != null && EditorUtility.IsPersistent(selection)) selection = null;
             if (selection != null)
             {
-                var t = FindProductUnder(AvatarLookup.FindAvatarRoot(selection));
+                var t = FindProductAbove(selection) ?? FindProductUnder(AvatarLookup.FindAvatarRoot(selection));
                 if (t != null) { t.FoundInSelection = true; return t; }
             }
 
@@ -321,7 +287,7 @@ namespace AtelierCloveria.CustomHairColorTool
 
         public static string GetDecalBlendMode(SingleGradationDecal decal)
         {
-            if (decal == null) return BlendPresets.Key(BlendPreset.Strong);
+            if (decal == null) return BlendKeys.Default;
             return new SerializedObject(decal).FindProperty(BlendTypeKeyProperty).stringValue;
         }
 
@@ -350,6 +316,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 alphaKeys = new[] { new GradientAlphaKey(a, 0f), new GradientAlphaKey(a, 1f) },
             };
             so.ApplyModifiedProperties();
+            FollowColorGlow(new[] { decal });
         }
 
         public static void SetDecalBlendMode(SingleGradationDecal decal, string key)
@@ -364,11 +331,12 @@ namespace AtelierCloveria.CustomHairColorTool
         // ---- グラデーション ----
         // キーの置き方は色 Prefab の書き出しに合わせる
         // 読むときは端の2キーずつの中点で割り戻す（真ん中の2キーが重なって3キーでも成り立つ）
-        public static GradientShape GetDecalGradient(SingleGradationDecal decal)
+        public static GradientShape GetDecalGradient(SingleGradationDecal decal) => GradientShapeOf(GetDecalGradientRaw(decal));
+
+        public static GradientShape GradientShapeOf(Gradient g)
         {
             var shape = new GradientShape();
-            var g = GetDecalGradientRaw(decal);
-            var keys = g?.colorKeys?.OrderBy(k => k.time).ToArray();
+            var keys = g?.colorKeys != null ? FoldedColorKeys(g) : null;
             if (keys == null || keys.Length == 0) return shape;
             shape.Root = keys[0].color;
             shape.Tip = keys[keys.Length - 1].color;
@@ -412,8 +380,43 @@ namespace AtelierCloveria.CustomHairColorTool
             return new List<KeyValuePair<float, int>> { new KeyValuePair<float, int>(t - w / 2f, 0), new KeyValuePair<float, int>(t + w / 2f, 2) };
         }
 
+        const float ClearEdge = 0.0015f;
+
+        // 「なし」の所は隠れた色のまま置き、隣の「なし」でない側へ少し寄せた所に隣の色を足す（透明度が上がる途中で隠れた色が混ざらないため）
         internal static GradientColorKey[] BuildGradientColorKeys(GradientShape s)
-            => KeyStops(s).Select(k => new GradientColorKey(k.Value == 0 ? s.Root : k.Value == 1 ? s.Middle : s.Tip, k.Key)).ToArray();
+        {
+            Color ColorOf(int stop) => stop == 0 ? s.Root : stop == 1 ? s.Middle : s.Tip;
+            bool ClearOf(int stop) => stop == 0 ? s.RootClear : stop == 1 ? s.ThreeColors && s.MiddleClear : s.TipClear;
+            var stops = KeyStops(s);
+            var keys = stops.Select(k => new GradientColorKey(ColorOf(k.Value), k.Key)).ToList();
+            if (!stops.Any(k => ClearOf(k.Value))) return keys.ToArray();
+            for (var i = 0; i + 1 < stops.Count; i++)
+            {
+                var a = stops[i];
+                var b = stops[i + 1];
+                if (ClearOf(a.Value) == ClearOf(b.Value)) continue;
+                var mid = (a.Key + b.Key) / 2f;
+                keys.Add(ClearOf(a.Value) ? new GradientColorKey(ColorOf(b.Value), Mathf.Min(a.Key + ClearEdge, mid)) : new GradientColorKey(ColorOf(a.Value), Mathf.Max(b.Key - ClearEdge, mid)));
+            }
+            return keys.OrderBy(k => k.time).ToArray();
+        }
+
+        // 上で足したキーを畳んで、根元・真ん中・毛先の印に戻す（足したキーの無い前の形もそのまま読める）
+        public static GradientColorKey[] FoldedColorKeys(Gradient g)
+        {
+            var keys = g.colorKeys.OrderBy(k => k.time).ToArray();
+            if (keys.Length < 3) return keys;
+            bool Clear(int i) => g.Evaluate(keys[i].time).a < 0.5f;
+            var res = new List<GradientColorKey>();
+            for (var i = 0; i < keys.Length; i++)
+            {
+                var k = keys[i];
+                var fromLeft = i > 0 && i + 1 < keys.Length && k.time - keys[i - 1].time <= ClearEdge + 1e-4f && Clear(i - 1) && !Clear(i + 1) && keys[i + 1].color == k.color;
+                var fromRight = i > 0 && i + 1 < keys.Length && keys[i + 1].time - k.time <= ClearEdge + 1e-4f && Clear(i + 1) && !Clear(i - 1) && keys[i - 1].color == k.color;
+                if (!fromLeft && !fromRight) res.Add(k);
+            }
+            return res.ToArray();
+        }
 
         // 無色が無ければ不透明の2キー（出荷時の Prefab と同じ）
         internal static GradientAlphaKey[] BuildGradientAlphaKeys(GradientShape s)
@@ -439,6 +442,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 prop.gradientValue = new Gradient { mode = old.mode, alphaKeys = alphas, colorKeys = keys };
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
+            FollowColorGlow(list);
         }
 
         public static void SetDecalsGradientKeepSplits(IList<SingleGradationDecal> decals, GradientShape colors, Func<SingleGradationDecal, GradientShape> splitsOf)
@@ -468,6 +472,24 @@ namespace AtelierCloveria.CustomHairColorTool
                 prop.gradientValue = new Gradient { mode = old.mode, alphaKeys = BuildGradientAlphaKeys(shape), colorKeys = BuildGradientColorKeys(shape) };
                 so.ApplyModifiedPropertiesWithoutUndo();
             }
+            FollowColorGlow(list);
+        }
+
+        public static void SetDecalsGradientEach(IList<SingleGradationDecal> decals, Func<SingleGradationDecal, GradientShape> shapeOf)
+        {
+            var list = decals.Where(d => d != null).ToArray();
+            if (list.Length == 0) return;
+            Undo.RecordObjects(list, UndoLabel);
+            foreach (var d in list)
+            {
+                var shape = shapeOf(d);
+                var so = new SerializedObject(d);
+                var prop = so.FindProperty(GradientProperty);
+                var old = prop.gradientValue ?? new Gradient();
+                prop.gradientValue = new Gradient { mode = old.mode, alphaKeys = BuildGradientAlphaKeys(shape), colorKeys = BuildGradientColorKeys(shape) };
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            FollowColorGlow(list);
         }
 
         public static Gradient GetDecalGradientRaw(SingleGradationDecal decal)
@@ -483,6 +505,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var so = new SerializedObject(decal);
             so.FindProperty(GradientProperty).gradientValue = g;
             so.ApplyModifiedPropertiesWithoutUndo();
+            FollowColorGlow(new[] { decal });
         }
 
         public static void SetActiveWithUndo(GameObject go, bool active)
@@ -810,6 +833,8 @@ namespace AtelierCloveria.CustomHairColorTool
         internal static void UpdateGlowAndGradientNodes(ColoringProduct target, ColoringMode mode)
         {
             if (target == null || !target.IsValid) return;
+            var colorGlow = FindColorGlow(target);
+            var colorGlowOn = colorGlow != null && colorGlow.Node.activeSelf;
             GameObject glowRoot = null, gradRoot = null;
             bool glowOn = false, gradOn = false;
             foreach (var kv in target.ModeParts)
@@ -817,7 +842,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 var g = kv.Value.Glow;
                 if (g != null)
                 {
-                    var on = kv.Key == mode && GetGlowingColorIndex(g) >= 0;
+                    var on = kv.Key == mode && (GetGlowingColorIndex(g) >= 0 || IsGlowPaused(g)) && !colorGlowOn;
                     SetActiveWithUndo(g.Node, on);
                     glowRoot = g.Root;
                     glowOn |= on;
@@ -833,6 +858,7 @@ namespace AtelierCloveria.CustomHairColorTool
             }
             if (glowRoot != null) SetActiveWithUndo(glowRoot, glowOn);
             if (gradRoot != null) SetActiveWithUndo(gradRoot, gradOn);
+            if (colorGlowOn) SyncColorGlow(target, mode, colorGlow);
         }
 
         public static ColoringMode? GetColoringMode(ColoringProduct target)

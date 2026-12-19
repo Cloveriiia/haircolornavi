@@ -32,6 +32,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 .BeforePlugin("net.rs64.tex-trans-tool")
                 .Run(HairGlowPass.Instance)
                 .PreviewingWith(new HairGlowFilter())
+                .Then.Run(HairEmptyDecalPass.Instance)
                 .Then.Run(HairShapeKeyZeroPass.Instance)
                 .PreviewingWith(new HairShapeKeyZeroFilter())
                 .Then.Run(HairSeamCutPass.Instance);
@@ -43,7 +44,9 @@ namespace AtelierCloveria.CustomHairColorTool
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("net.rs64.tex-trans-tool")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run(HairShapeKeyRestorePass.Instance)
+                .Run(HairFlowUvPass.Instance)
+                .PreviewingWith(new HairFlowBakedFilter())
+                .Then.Run(HairShapeKeyRestorePass.Instance)
                 .PreviewingWith(new HairShapeKeyRestoreFilter())
                 .Then.Run(HairSeamCutCleanupPass.Instance);
         }
@@ -53,6 +56,13 @@ namespace AtelierCloveria.CustomHairColorTool
     {
         public readonly Dictionary<SkinnedMeshRenderer, float[]> Weights = new Dictionary<SkinnedMeshRenderer, float[]>();
         public readonly Dictionary<SkinnedMeshRenderer, bool[]> Zeroed = new Dictionary<SkinnedMeshRenderer, bool[]>();
+    }
+
+    sealed class HairEmptyDecalPass : Pass<HairEmptyDecalPass>
+    {
+        public override string DisplayName => "塗る毛束の無い Decal を外す";
+
+        protected override void Execute(BuildContext context) => HairColorCore.HideEmptyDecals(context.AvatarRootObject);
     }
 
     sealed class HairShapeKeyZeroPass : Pass<HairShapeKeyZeroPass>
@@ -97,6 +107,45 @@ namespace AtelierCloveria.CustomHairColorTool
 
     public static partial class HairColorCore
     {
+        internal static int HideEmptyDecals(GameObject root)
+        {
+            var n = 0;
+            foreach (var d in root.GetComponentsInChildren<SingleGradationDecal>(true))
+            {
+                if (d == null || !d.gameObject.activeInHierarchy) continue;
+                var sel = d.IslandSelector;
+                if (!(sel is IslandSelectorOR || sel is IslandSelectorAND) || !sel.gameObject.activeInHierarchy || !UnderSelectorsNode(sel.transform)) continue;
+                if (!SelectsNothing(sel)) continue;
+                d.gameObject.SetActive(false);
+                n++;
+            }
+            return n;
+        }
+
+        static bool UnderSelectorsNode(Transform t)
+        {
+            for (var p = t; p != null; p = p.parent) if (NameIs(p, SelectorsNodeName)) return true;
+            return false;
+        }
+
+        static bool SelectsNothing(AbstractIslandSelector s)
+        {
+            var or = s is IslandSelectorOR;
+            if (!or && !(s is IslandSelectorAND)) return false;
+            var any = false;
+            for (var i = 0; i < s.transform.childCount; i++)
+            {
+                var c = s.transform.GetChild(i);
+                var child = c.GetComponent<AbstractIslandSelector>();
+                if (child == null || !c.gameObject.activeInHierarchy) continue;
+                any = true;
+                var empty = SelectsNothing(child);
+                if (or && !empty) return false;
+                if (!or && empty) return true;
+            }
+            return or || !any;
+        }
+
         internal static List<SkinnedMeshRenderer> FindDecalTargetRenderers(GameObject avatar, ComputeContext context)
         {
             var result = new List<SkinnedMeshRenderer>();
@@ -261,6 +310,7 @@ namespace AtelierCloveria.CustomHairColorTool
         protected override void Execute(BuildContext context)
         {
             var root = context.AvatarRootObject;
+            HairColorCore.WakePausedGlows(root);
             var settings = root.GetComponentsInChildren<HairGlowSetting>(true);
             var renderers = root.GetComponentsInChildren<Renderer>(true);
             var copies = new Dictionary<Material, Material>();
@@ -268,6 +318,7 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 if (!HairGlow.ActiveUnder(s.transform, root.transform, ComputeContext.NullContext) || !HairGlow.IsUsable(s)) continue;
                 HairColorCore.AddCutGlowDecals(root, s);
+                HairFlowUv.Keep(context, s);
                 // 元が同じかで見る（先に動いた別のプラグインが複製に差し替えていても当てるため）
                 var blackOf = new Dictionary<ObjectReference, Texture2D>();
                 for (var i = 0; i < s.TargetMaterials.Length; i++)
@@ -388,6 +439,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 node.Maps.Add(map);
                 foreach (var t in sameBlack) mapOf[t] = map;
             }
+            node.Flow = HairFlowMeshes.Create(context, root, s, proxyPairs);
             foreach (var (original, proxy) in proxyPairs)
             {
                 var om = original.sharedMaterials;
@@ -397,6 +449,7 @@ namespace AtelierCloveria.CustomHairColorTool
                     if (om[i] == null || pm[i] == null || !mapOf.TryGetValue(om[i], out var map)) continue;
                     var copy = new Material(pm[i]) { name = pm[i].name + "_Glow" };
                     HairGlow.Apply(copy, s, map);
+                    node.Flow?.Swap(om[i], copy);
                     ObjectRegistry.RegisterReplacedObject(pm[i], copy);
                     node.Materials.Add(copy);
                     pm[i] = copy;
@@ -413,17 +466,21 @@ namespace AtelierCloveria.CustomHairColorTool
         public readonly List<RenderTexture> Maps = new List<RenderTexture>();
         public readonly List<Material> Materials = new List<Material>();
         public readonly Dictionary<Renderer, Material[]> ByOriginal = new Dictionary<Renderer, Material[]>();
+        public HairFlowMeshes Flow;
 
-        public RenderAspects WhatChanged => RenderAspects.Material | RenderAspects.Texture;
+        public RenderAspects WhatChanged => RenderAspects.Material | RenderAspects.Texture | RenderAspects.Mesh;
 
         // プレビューの複製は毎フレーム元の Renderer の値で上書きされるため、入れ直す
         public void OnFrame(Renderer original, Renderer proxy)
         {
             if (ByOriginal.TryGetValue(original, out var mats)) proxy.sharedMaterials = mats;
+            Flow?.OnFrame(original, proxy);
         }
 
         public void Dispose()
         {
+            Flow?.Dispose();
+            Flow = null;
             foreach (var m in Materials) Object.DestroyImmediate(m);
             Materials.Clear();
             foreach (var map in Maps) { map.Release(); Object.DestroyImmediate(map); }
@@ -433,11 +490,22 @@ namespace AtelierCloveria.CustomHairColorTool
 
     public static partial class HairColorCore
     {
-        static Material s_glowPaintMat;
+        static Material s_glowPaintMat, s_glowBlendMat;
+
+        static Material GlowPaintMaterial(UnityEngine.Rendering.BlendMode dst, UnityEngine.Rendering.CompareFunction zTest)
+        {
+            var m = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
+            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            m.SetInt("_DstBlend", (int)dst);
+            m.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+            m.SetInt("_ZWrite", zTest == UnityEngine.Rendering.CompareFunction.Always ? 0 : 1);
+            m.SetInt("_ZTest", (int)zTest);
+            return m;
+        }
 
         internal static RenderTexture PaintGlowMap(ComputeContext context, HairGlowSetting s, int size, IEnumerable<Renderer> renderers, ICollection<Material> targets)
         {
-            var rt = new RenderTexture(size, size, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "HairGlowPreview", hideFlags = HideFlags.HideAndDontSave };
+            var rt = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "HairGlowPreview", hideFlags = HideFlags.HideAndDontSave };
             rt.Create();
 
             List<PinIslandSelector> ActivePins(Transform selector)
@@ -447,33 +515,27 @@ namespace AtelierCloveria.CustomHairColorTool
                 return pins.Where(p => context.ActiveInHierarchy(p.gameObject)).ToList();
             }
 
-            var layers = new List<(Color color, List<PinIslandSelector> pins, Matrix4x4? clip)>();
-            foreach (var d in CollectDecals(s.transform))
+            var clipAll = IsColorGlowSetting(s);
+            var layers = new List<(Gradient grad, Matrix4x4 toLocal, List<PinIslandSelector> pins, bool clip)>();
+            foreach (var d in context.GetComponentsInChildren<SingleGradationDecal>(s.gameObject, true))
             {
                 if (!context.ActiveInHierarchy(d.gameObject)) continue;
-                var color = context.Observe(d, x => GetDecalColor(x));
+                var grad = context.Observe(d, x => GetDecalGradientRaw(x), SameKeys);
                 var selector = context.Observe(d, x => x.IslandSelector);
                 if (selector == null) continue;
-                layers.Add((color, ActivePins(selector.transform), null));
+                layers.Add((grad, context.ObserveTransformPosition(d.transform).worldToLocalMatrix, ActivePins(selector.transform), clipAll));
             }
             foreach (var (glow, cut) in CutGlowPairs(AvatarLookup.FindAvatarRoot(s.gameObject), s))
             {
                 if (!context.ActiveInHierarchy(glow.gameObject)) continue;
-                var color = context.Observe(glow, x => GetDecalColor(x));
+                var grad = context.Observe(glow, x => GetDecalGradientRaw(x), SameKeys);
                 var selector = context.Observe(cut, x => x.IslandSelector);
-                layers.Add((color, ActivePins(selector.transform), cut.transform.worldToLocalMatrix));
+                layers.Add((grad, context.ObserveTransformPosition(cut.transform).worldToLocalMatrix, ActivePins(selector.transform), true));
             }
 
-            var islands = StrandPicker.BuildStrandIslands(renderers, targets);
-            if (s_glowPaintMat == null)
-            {
-                s_glowPaintMat = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
-                s_glowPaintMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
-                s_glowPaintMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
-                s_glowPaintMat.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
-                s_glowPaintMat.SetInt("_ZWrite", 0);
-                s_glowPaintMat.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
-            }
+            var islands = StrandPicker.BuildStrandIslands(renderers, new HashSet<Material>(s.TargetMaterials.Where(m => m != null)));
+            if (s_glowPaintMat == null) s_glowPaintMat = GlowPaintMaterial(UnityEngine.Rendering.BlendMode.Zero, UnityEngine.Rendering.CompareFunction.Always);
+            if (s_glowBlendMat == null) s_glowBlendMat = GlowPaintMaterial(UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha, UnityEngine.Rendering.CompareFunction.Less);
             var linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
             var prev = RenderTexture.active;
             var prevSrgb = GL.sRGBWrite;
@@ -482,18 +544,34 @@ namespace AtelierCloveria.CustomHairColorTool
             GL.Clear(false, true, Color.black);
             GL.PushMatrix();
             GL.LoadOrtho();
-            s_glowPaintMat.SetPass(0);
-            foreach (var (color, pins, clip) in layers)
+            foreach (var (grad, toLocal, pins, clip) in layers)
             {
                 StrandPicker.MatchIslandsToPairs(islands, StrandPicker.PairStrandPins(pins, new List<PinIslandSelector>(), null));
+                var keys = grad.colorKeys;
+                var solid = keys.All(k => k.color == keys[0].color) && grad.alphaKeys.All(k => k.alpha >= 1f);
+                var shade = !solid && keys.All(k => k.color.maxColorComponent <= 0f);
+                if (!solid) GL.Clear(true, false, Color.black);
+                (solid ? s_glowPaintMat : s_glowBlendMat).SetPass(0);
+                void Vertex(Vector2 uv, float y)
+                {
+                    // TTT が書く画素と同じ値にするため、リニアのときは色をリニアに直す
+                    if (solid) GL.Color(linear ? keys[0].color.linear : keys[0].color);
+                    else
+                    {
+                        var c = grad.Evaluate(Mathf.Clamp01(y));
+                        var p = new Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a);
+                        // 黒いぼかしは、ビルドと同じく見た目の明るさのまま混ぜる
+                        if (shade && linear) GL.Color(new Color(0f, 0f, 0f, 1f - Mathf.GammaToLinearSpace(1f - c.a)));
+                        else GL.Color(linear ? p.linear : p);
+                    }
+                    GL.Vertex3(uv.x, uv.y, 0f);
+                }
                 GL.Begin(GL.TRIANGLES);
-                // TTT が書く画素と同じ値にするため、リニアのときは色をリニアに直す
-                GL.Color(linear ? color.linear : color);
                 foreach (var isl in islands)
                 {
-                    if (isl.Pairs.Count == 0) continue;
-                    if (clip.HasValue) DrawInsideY01(isl, clip.Value, (uv, y) => GL.Vertex3(uv.x, uv.y, 0f));
-                    else foreach (var uv in isl.TriUv) GL.Vertex3(uv.x, uv.y, 0f);
+                    if (isl.Pairs.Count == 0 || !targets.Contains(isl.Renderer.sharedMaterials[isl.SubMesh])) continue;
+                    if (clip) DrawInsideY01(isl, toLocal, Vertex);
+                    else for (var i = 0; i < isl.TriUv.Length; i++) Vertex(isl.TriUv[i], toLocal.MultiplyPoint3x4(isl.TriWorld[i]).y);
                 }
                 GL.End();
             }

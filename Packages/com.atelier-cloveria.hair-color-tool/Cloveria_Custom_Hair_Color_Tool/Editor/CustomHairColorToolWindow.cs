@@ -49,7 +49,6 @@ namespace AtelierCloveria.CustomHairColorTool
         sealed class PartState
         {
             public float Hue;
-            public Tone Tone = Tone.None;
             public Color Color = Color.white;
             public string BlendKey = "LinearLight";
             public bool Clear;
@@ -74,16 +73,6 @@ namespace AtelierCloveria.CustomHairColorTool
             }
         }
 
-        [Serializable]
-        sealed class OriginalValue
-        {
-            public int DecalInstanceId;
-            public Color Color;
-            public string BlendKey;
-            public Gradient Gradient;
-            public bool Clear;
-        }
-
         sealed class TileEntry
         {
             public string Label;
@@ -102,9 +91,7 @@ namespace AtelierCloveria.CustomHairColorTool
         [SerializeField] int _stopIndex;
         [SerializeField] int _lastCustomId;     // 替わったら MiddleKnown を捨てる（前のアバターの色を持ち越さないため）
         [SerializeField] Vector2 _scroll;
-        [SerializeField] List<OriginalValue> _originals = new List<OriginalValue>();
-        // 「色を選ぶ」に戻る先（RelPath）。空＝色を付けない
-        [SerializeField] string _presetBeforeCustom = "";
+        [SerializeField] bool _modesLocked;
 
         ColoringProduct _target;
         int _dragUndoGroup = -1;
@@ -142,6 +129,7 @@ namespace AtelierCloveria.CustomHairColorTool
 
         PartState State(ColoringMode mode, int index)
         {
+            if (index >= PartsPerMode) return ExtraState(index);
             var need = ColoringModes.All.Length * PartsPerMode;
             if (_partStates == null || _partStates.Length < need) Array.Resize(ref _partStates, need);
             var i = (int)mode * PartsPerMode + index;
@@ -151,6 +139,7 @@ namespace AtelierCloveria.CustomHairColorTool
 
         GradState Grad(ColoringMode mode, int color)
         {
+            if (color >= PartsPerMode && !ColoringModes.Get(mode).IsGradient) return ExtraGrad(color);
             var need = ColoringModes.All.Length * PartsPerMode;
             if (_gradStates == null || _gradStates.Length < need) Array.Resize(ref _gradStates, need);
             var i = (int)mode * PartsPerMode + (ColoringModes.Get(mode).IsGradient ? 0 : color);
@@ -201,7 +190,7 @@ namespace AtelierCloveria.CustomHairColorTool
         List<int> VisibleParts(ColoringMode mode)
         {
             if (ColoringModes.Get(mode).IsGradient) return Grad(mode, 0).Three ? new List<int> { 0, 1, 2 } : new List<int> { 0, 2 };
-            var n = _target != null ? Mathf.Min(_target.DecalCount(mode), PartsPerMode) : 1;
+            var n = _target != null ? ColorSlots(mode) : 1;
             return Enumerable.Range(0, Mathf.Max(1, n)).ToList();
         }
 
@@ -213,9 +202,11 @@ namespace AtelierCloveria.CustomHairColorTool
         void OnEnable()
         {
             LoadUiPrefs();
+            _paintWholePart = SessionState.GetBool(PaintWholePartKey, false);
             _recent = RecentColors.Load();
             Undo.undoRedoPerformed += OnUndoRedo;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaved += OnSceneSavedKeys;
             Refresh();
         }
 
@@ -226,12 +217,15 @@ namespace AtelierCloveria.CustomHairColorTool
 
         void OnDisable()
         {
+            StopPartOutline();
+            RestoreFlowRefresh();
+            SetSceneDark(false);
             Undo.undoRedoPerformed -= OnUndoRedo;
             EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneSaved -= OnSceneSavedKeys;
             FlushRecentPending();
             FlushGlowPending();
             StopPicking();
-            DisposeGlowPreview();
         }
 
         void OnFocus() { _recent = RecentColors.Load(); } // ほかのウィンドウで増えた色も出すため
@@ -242,18 +236,50 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             if (_recentPending && EditorApplication.timeSinceStartup - _recentPendingAt > RecentSettleSeconds) FlushRecentPending();
             if (AnyGlowPending && EditorApplication.timeSinceStartup - _glowLastWrite >= GlowWriteInterval) FlushGlowPending();
-            TickGlowShot();
             TickFlowRepaint();
+            TickSceneRepaint();
+            TickPartOutline();
+        }
+
+        const double SceneRepaintSeconds = 1.5;
+        const double SceneRepaintInterval = 0.2;
+        double _sceneRepaintUntil = -1;
+        double _sceneRepaintLast;
+
+        void KeepRepaintingScenes()
+        {
+            _sceneRepaintUntil = EditorApplication.timeSinceStartup + SceneRepaintSeconds;
+        }
+
+        void TickSceneRepaint()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var now = EditorApplication.timeSinceStartup;
+            if (now > _sceneRepaintUntil || now - _sceneRepaintLast < SceneRepaintInterval) return;
+            _sceneRepaintLast = now;
+            SceneView.RepaintAll();
         }
 
         void OnSelectionChange() { Refresh(); Repaint(); }
         void OnHierarchyChange() { QueueRefresh(); }
         void OnProjectChange() { HairColoringInfos.Forget(); QueueRefresh(); }
-        void OnUndoRedo() { _pickMessage = null; Refresh(); Repaint(); } // 「〜にしました」は Undo で古くなるため消す
+        void OnUndoRedo()
+        {
+            _pickMessage = null; // 「〜にしました」は Undo で古くなるため消す
+            if (!_picking) _pickGlowSide = -1;
+            else
+            {
+                RefreshState();
+                KeepPickGlowAfterUndo();
+            }
+            Refresh();
+            Repaint();
+        }
 
         // 読むだけ（Hierarchy には書かない）
         void Refresh()
         {
+            KeepRepaintingScenes();
             RefreshState();
             _refreshedSinceSync = true;
             RequestUiSync();
@@ -276,12 +302,17 @@ namespace AtelierCloveria.CustomHairColorTool
             _themes = new List<HairColoringTheme>();
 
             _target = HairColorCore.FindColoringProduct(Selection.activeGameObject);
-            if (_target == null || !_target.IsValid) return;
+            if (_target == null || !_target.IsValid)
+            {
+                if (_picking) StopPicking();
+                return;
+            }
             _infoState = HairColoringInfos.Check(HairColorCore.GetProductRoot(_target), out var info);
             if (_infoState != InfoState.Ok)
             {
                 _infoNeed = info != null ? info.MinToolVersion : null;
                 _target = null;
+                if (_picking) StopPicking();
                 return;
             }
             _productName = info != null ? info.ProductName : null;
@@ -291,18 +322,22 @@ namespace AtelierCloveria.CustomHairColorTool
             if (customId != _lastCustomId)
             {
                 _lastCustomId = customId;
+                _modesLocked = false;
+                _paintDefault = false;
+                _glowRangeFresh = false;
+                _freshAdded.Clear();
                 StopPicking();
                 if (_gradStates != null) foreach (var g in _gradStates) if (g != null) g.MiddleKnown = false;
+                if (_paletteGradStates != null) foreach (var g in _paletteGradStates) if (g != null) g.MiddleKnown = false;
             }
 
             foreach (var mode in _target.AvailableModes)
             {
                 if (ColoringModes.Get(mode).IsGradient) { SyncGradient(mode); continue; }
-                for (var i = 0; i < PartsPerMode; i++)
+                for (var i = 0; i < ColorSlots(mode); i++)
                 {
                     var decal = _target.Decal(mode, i);
                     if (decal == null) continue;
-                    RememberOriginal(decal);
                     SyncFromDecal(State(mode, i), decal);
                     SyncColorGrad(mode, i);
                 }
@@ -328,36 +363,17 @@ namespace AtelierCloveria.CustomHairColorTool
             RefreshPick();
             if (_picking && !PickAvailable) StopPicking();
             RefreshPartShapes();
-            _customDiffers = ComputeCustomDiffers();
+            if (GradEditing && SelectedGradDecal != null) SyncShownGradStops();
+            _customDiffers = !_customOn && AnyMade();
+            RefreshBaselineState();
             DecideFirstTopTab();
-        }
-
-        // 最初に見た値か Prefab の値と1つでも違うか（グラデの Decal も見る）
-        bool ComputeCustomDiffers()
-        {
-            foreach (var kv in _target.ModeParts)
-            {
-                var mt = kv.Value;
-                var decals = new List<SingleGradationDecal>(mt.Decals);
-                if (mt.Grad != null) { decals.AddRange(mt.Grad.Decals[0]); decals.AddRange(mt.Grad.Decals[1]); }
-                foreach (var d in decals)
-                {
-                    if (d == null) continue;
-                    var o = FindOriginal(d);
-                    if (o != null && (HairColorCore.GetDecalBlendMode(d) != o.BlendKey || !SameGradient(HairColorCore.GetDecalGradientRaw(d), o.Gradient))) return true;
-                    var src = PrefabUtility.GetCorrespondingObjectFromSource(d);
-                    if (src != null && (HairColorCore.GetDecalBlendMode(d) != HairColorCore.GetDecalBlendMode(src) || !SameGradient(HairColorCore.GetDecalGradientRaw(d), HairColorCore.GetDecalGradientRaw(src)))) return true;
-                }
-                if (HairColorCore.IsAnyPerColorGradientOn(mt.Grad)) return true;
-            }
-            return false;
         }
 
         static bool SameGradient(Gradient a, Gradient b)
         {
             if (a == null || b == null) return a == b;
-            var ka = a.colorKeys;
-            var kb = b.colorKeys;
+            var ka = HairColorCore.FoldedColorKeys(a);
+            var kb = HairColorCore.FoldedColorKeys(b);
             if (ka.Length != kb.Length) return false;
             for (var i = 0; i < ka.Length; i++)
                 if (!ColorEquals(ka[i].color, kb[i].color) || Mathf.Abs(ka[i].time - kb[i].time) > 1e-3f) return false;
@@ -402,16 +418,16 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 _refreshQueued = false;
                 if (this == null) return;
+                var until = _sceneRepaintUntil;
                 Refresh();
+                _sceneRepaintUntil = until;
                 Repaint();
             };
         }
 
-        // 先頭の Decal だけ読む（全 Decal に同じグラデを書くため）
         void SyncGradient(ColoringMode mode)
         {
             var decals = _target.ModeParts[mode].Decals;
-            foreach (var d in decals) RememberOriginal(d);
             SyncGradientFrom(decals, mode, 0);
         }
 
@@ -424,34 +440,18 @@ namespace AtelierCloveria.CustomHairColorTool
             g.Three = shape.ThreeColors;
             if (shape.ThreeColors) { g.Split1 = shape.Split1; g.Split2 = shape.Split2; }
             else g.Split = shape.Split;
+            SyncGradStops(mode, color, shape, HairColorCore.GetDecalBlendMode(first));
+        }
+
+        void SyncGradStops(ColoringMode mode, int color, GradientShape shape, string blend)
+        {
+            var g = Grad(mode, color);
             SyncColor(GradStop(mode, color, 0), shape.Root);
             SyncColor(GradStop(mode, color, 2), shape.Tip);
             GradStop(mode, color, 0).Clear = shape.RootClear; // SyncColor は色が同じだと何もしないため別に入れる
             GradStop(mode, color, 2).Clear = shape.TipClear;
             if (shape.ThreeColors) { SyncColor(GradStop(mode, color, 1), shape.Middle); GradStop(mode, color, 1).Clear = shape.MiddleClear; g.MiddleKnown = true; }
-            var blend = HairColorCore.GetDecalBlendMode(first);
             for (var i = 0; i < PartsPerMode; i++) GradStop(mode, color, i).BlendKey = blend;
-        }
-
-        void RememberOriginal(SingleGradationDecal decal)
-        {
-            var id = decal.GetInstanceID();
-            if (_originals.Any(o => o.DecalInstanceId == id)) return;
-            _originals.Add(new OriginalValue
-            {
-                DecalInstanceId = id,
-                Color = HairColorCore.GetDecalColor(decal),
-                BlendKey = HairColorCore.GetDecalBlendMode(decal),
-                Gradient = HairColorCore.GetDecalGradientRaw(decal),
-                Clear = HairColorCore.IsDecalColorless(decal),
-            });
-        }
-
-        OriginalValue FindOriginal(SingleGradationDecal decal)
-        {
-            if (decal == null) return null;
-            var id = decal.GetInstanceID();
-            return _originals.FirstOrDefault(o => o.DecalInstanceId == id);
         }
 
         static void SyncFromDecal(PartState st, SingleGradationDecal decal)
@@ -478,6 +478,7 @@ namespace AtelierCloveria.CustomHairColorTool
         // IMGUIContainer の先頭と画面全体の MouseUp から呼ぶ
         void OnMouseReleased()
         {
+            KeepRepaintingScenes();
             FlushGlowPending();
             if (_ringDragged) { _ringDragged = false; if (!Current.Clear) PushRecent(Current.Color); }
             if (_dragUndoGroup >= 0)
@@ -541,9 +542,11 @@ namespace AtelierCloveria.CustomHairColorTool
                 if (BakedToolPresent && GUILayout.Button("焼き込みツールを開く", ImguiSkin.Button, GUILayout.Height(26))) OpenBakedTool();
             }
 
+            if (_materialMismatch) GUILayout.Label("髪のマテリアルが、この商品の想定と違うため、色が付きません。アバターの元の髪のマテリアルに戻すと付きます。", ImguiSkin.Warn);
+
             if (_inactiveNode != null)
             {
-                if (_bakedMaterialFound) GUILayout.Space(4);
+                if (_bakedMaterialFound || _materialMismatch) GUILayout.Space(4);
                 var isProduct = _inactiveNode == HairColorCore.GetProductRoot(_target);
                 var msg = isProduct
                     ? "色のセット「" + _inactiveNode.name + "」がオフになっています（焼き込みツールを使ったあとなど）。オンにしないと、ここで選んだ色は髪に出ません。"
@@ -575,6 +578,8 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             Undo.RecordObject(this, HairColorCore.UndoLabel);
+            _modesLocked = false;
+            _defaultSession = null;
             HairColorCore.SelectPresetColor(_target, _tiles, tile, false);
             SceneView.RepaintAll();
             Refresh();
@@ -586,6 +591,7 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             Undo.RecordObject(this, HairColorCore.UndoLabel);
+            _modesLocked = false;
             ChooseCustomCore();
             SceneView.RepaintAll();
             Refresh();
@@ -594,13 +600,6 @@ namespace AtelierCloveria.CustomHairColorTool
         // Undo のグループは呼ぶ側
         void ChooseCustomCore()
         {
-            if (!_customOn)
-            {
-                // 戻り先はオフ→オンのときだけ覚える（押し直しで上書きしないため）
-                var selected = _tiles.Where(t => t.Selected).ToList();
-                if (selected.Count == 0) selected = _tiles.Where(t => t.Node != null && t.Node.activeSelf).ToList();
-                _presetBeforeCustom = selected.Count == 1 ? selected[0].RelPath : "";
-            }
             HairColorCore.SelectPresetColor(_target, _tiles, null, true);
             HairColorCore.SetColoringMode(_target, _mode);
         }
@@ -613,6 +612,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var mode = tile != null ? HairColorCore.ColoringModeOfPresetGroup(_target, tile.GroupName) : null;
             if (!mode.HasValue) { ChooseCustom(); return; }
             var m = mode.Value;
+            if (!ConfirmOverwrite(m, false, true)) return;
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             var group = Undo.GetCurrentGroup();
@@ -621,10 +621,16 @@ namespace AtelierCloveria.CustomHairColorTool
             _mode = m;
             _partIndex = 0;
             _stopIndex = 0;
-            _subTab = SubTab.Color;
-            SaveUiPrefs();
+            _paintDefault = false;
+            if (m == ColoringMode.Mesh) RemovePaletteColors();
             CopyPresetToCustom(tile, m);
+            ResetGradDirections(m);
+            _modesLocked = true;
             ChooseCustomCore();
+            if (_target.ModeParts[m].Glow != null) HairColorCore.SetGlowingColorIndex(_target, m, -1);
+            HairColorCore.TurnOffColorGlow(_target);
+            _glowRangeFresh = true;
+            AfterBase(m, tile.Label);
             Undo.CollapseUndoOperations(group);
             SceneView.RepaintAll();
             Refresh();
@@ -633,6 +639,7 @@ namespace AtelierCloveria.CustomHairColorTool
         void StartCustomFromDefault()
         {
             if (_target == null || !_target.IsValid || !_target.Has(ColoringMode.Default)) { ChooseCustom(); return; }
+            if (!ConfirmOverwrite(ColoringMode.Default, false, true)) return;
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             var group = Undo.GetCurrentGroup();
@@ -641,8 +648,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _mode = ColoringMode.Default;
             _partIndex = 0;
             _stopIndex = 0;
-            _subTab = SubTab.Color;
-            SaveUiPrefs();
+            _paintDefault = false;
             var decals = _target.ModeParts[ColoringMode.Default].Decals;
             for (var c = 0; c < decals.Count; c++)
             {
@@ -650,7 +656,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 foreach (var d in WithFollowers(ColoringMode.Default, decals[c])) HairColorCore.SetDecalColor(d, HairColorCore.GetDecalColor(d), true);
                 if (c < PartsPerMode) State(ColoringMode.Default, c).Clear = true;
             }
+            _modesLocked = false;
             ChooseCustomCore();
+            AfterDefaultStart();
             Undo.CollapseUndoOperations(group);
             SceneView.RepaintAll();
             Refresh();
@@ -676,7 +684,6 @@ namespace AtelierCloveria.CustomHairColorTool
                     if (g != null) HairColorCore.SetDecalGradientRaw(d, g);
                     HairColorCore.SetDecalBlendMode(d, HairColorCore.GetDecalBlendMode(same));
                 }
-                for (var i = 0; i < PartsPerMode; i++) State(m, i).Tone = Tone.None;
                 return;
             }
 
@@ -717,35 +724,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 var st = State(m, c);
                 SyncColor(st, color);
                 st.Clear = clear;
-                st.Tone = Tone.None;
                 st.BlendKey = key;
-                SyncGlowColorToHair(m, c);
             }
-            if (from.Length >= 2)
-            {
-                HairColorCore.CopyPresetStrandSides(mt.Pins, tile, src, from[0], from[1], from.Length > 2 ? from[2] : null);
-                _pinBeforeUnpaint.Clear();
-            }
-        }
-
-        // 覚えていない（古い版で保存したシーン）ときは、オンの色のノードが1つだけならそこ
-        PresetColor BackTile()
-        {
-            if (!string.IsNullOrEmpty(_presetBeforeCustom)) return _tiles.FirstOrDefault(t => t.RelPath == _presetBeforeCustom);
-            var on = _tiles.Where(t => t.Node != null && t.Node.activeSelf).ToList();
-            return on.Count == 1 ? on[0] : null;
-        }
-
-        void LeaveCustom()
-        {
-            var back = BackTile();
-            Undo.IncrementCurrentGroup();
-            Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
-            Undo.RecordObject(this, HairColorCore.UndoLabel);
-            _presetBeforeCustom = "";
-            HairColorCore.SelectPresetColor(_target, _tiles, back, false);
-            SceneView.RepaintAll();
-            Refresh();
+            if (from.Length >= 2) HairColorCore.CopyPresetStrandSides(mt.Pins, tile, src, from[0], from[1], from.Length > 2 ? from[2] : null);
         }
 
         // ---- カスタムする ----
@@ -754,7 +735,7 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             if (_target == null || !_target.IsValid || !_customOn) return;
             var width = ImguiWidth; // ウィンドウの幅ではない
-            SectionHeader("色");
+            if (ColorHeading != null) SectionHeader(ColorHeading);
             // なしの間も下は触れる（触ったら色を塗るに戻すため）
             // DisabledScope だと押せず戻れないため、薄くするのは GUI.color で
             var clear = ClearAvailable && Current.Clear;
@@ -764,9 +745,7 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 DrawRing();
                 GUILayout.Space(4);
-                DrawTone();
-                GUILayout.Space(4);
-                using (new EditorGUI.DisabledScope(clear)) DrawBlend(); // 乗せ方はなしの間は効かないため押せなくする
+                using (new EditorGUI.DisabledScope(AllNone)) DrawBlend(); // 乗せ方はなしの間は効かないため押せなくする
                 GUILayout.Space(6);
                 DrawRecentSection(width);
             }
@@ -788,19 +767,29 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.RecordObject(this, HairColorCore.UndoLabel);
             var g = Grad(mode, color);
             var decals = GradDecalsOf(mode, color);
+            var mixed = GradColorsMixed;
             if (on)
             {
-                foreach (var d in decals) { var s = PartShape(d, g); var def = DefaultSplits(mode, color, d); s.Split1 = def.Split1; s.Split2 = def.Split2; }
-                var first = decals.Count > 0 ? DefaultSplits(mode, color, decals[0]) : EvenSplits;
+                foreach (var d in decals) { var s = PartShape(d, g); var def = ThreeSplits(mode, color, d, s); s.Split1 = def.Split1; s.Split2 = def.Split2; }
+                var first = decals.Count > 0 ? PartShape(decals[0], g) : EvenSplits;
                 g.Split1 = first.Split1;
                 g.Split2 = first.Split2;
                 var mid = GradStop(mode, color, 1);
-                if (!g.MiddleKnown)
+                if (mixed)
+                {
+                    foreach (var d in decals)
+                    {
+                        if (d == null) continue;
+                        var s = PartShape(d, g);
+                        s.Middle = Color.Lerp(s.Root, s.Tip, 0.5f);
+                        s.MiddleClear = false;
+                    }
+                }
+                if (!g.MiddleKnown || mixed)
                 {
                     mid.Color = Color.Lerp(GradStop(mode, color, 0).Color, GradStop(mode, color, 2).Color, 0.5f);
                     Color.RGBToHSV(mid.Color, out var h, out _, out _);
                     mid.Hue = h;
-                    mid.Tone = Tone.None;
                     mid.Clear = false;
                     g.MiddleKnown = true;
                 }
@@ -829,13 +818,16 @@ namespace AtelierCloveria.CustomHairColorTool
 
         void SetMode(ColoringMode mode)
         {
+            if (NeedsDefaultPrep(mode) && !ConfirmOverwrite(mode, KeepPinsFor(mode))) return;
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             Undo.RecordObject(this, HairColorCore.UndoLabel);
+            PrepareModeFromDefault(mode);
             StopPicking(); // 選べるのは今のモードの毛束だけのため
             _mode = mode;
             _partIndex = 0;
             _stopIndex = 0;
+            _paintDefault = false;
             HairColorCore.SetColoringMode(_target, mode);
             SceneView.RepaintAll();
             Refresh();
@@ -852,7 +844,7 @@ namespace AtelierCloveria.CustomHairColorTool
         void DrawRing()
         {
             var st = Current;
-            var size = Mathf.Clamp(ImguiWidth - 12f, 160f, 260f);
+            var size = Mathf.Clamp(ImguiWidth * 0.1f + 137f, 150f, 192f);
             var rect = GUILayoutUtility.GetRect(size, size, GUILayout.ExpandWidth(true));
             var hue = st.Hue;
             Color.RGBToHSV(st.Color, out _, out var sat, out var val); // 色合いは st.Hue から（灰色・黒で色合いを失わないため）
@@ -872,82 +864,35 @@ namespace AtelierCloveria.CustomHairColorTool
             var c = Color.HSVToRGB(Mathf.Repeat(hue, 1f), sat, val, false);
             c.a = 1f;
             st.Color = c;
-            st.Tone = ToneTable.Match(sat, val) ?? Tone.None;
             st.Clear = false;
             _ringDragged = true;
             PushColor();
         }
 
-        void DrawTone()
-        {
-            var st = Current;
-            GUILayout.Label("トーン", ImguiSkin.Bold);
-            var cells = GridCells(ToneTable.Order.Length);
-            for (var i = 0; i < ToneTable.Order.Length; i++)
-            {
-                var tone = ToneTable.Order[i];
-                var on = ToneOf(st) == tone;
-                var pressed = GUI.Toggle(cells[i], on, ToneTable.Label(tone), ButtonStyle(i, ToneTable.Order.Length));
-                // 選ばれているトーンを押したときは、無色の間だけ色をつけるに戻す
-                if (pressed == on || (on && !st.Clear)) continue;
-                Undo.IncrementCurrentGroup();
-                Undo.RecordObject(this, HairColorCore.UndoLabel);
-                st.Tone = tone;
-                st.Color = ToneTable.Compose(st.Hue, st.Tone);
-                st.Clear = false;
-                PushColor();
-                PushRecent(st.Color);
-            }
-        }
-
-        [NonSerialized] float _blendCellWidth;
-
         void DrawBlend()
         {
             var st = Current;
-            GUILayout.Label("色の重ね方（元の髪の影とのなじませ方）", ImguiSkin.Bold);
-            var count = BlendPresets.Order.Length + 1;
-            var cells = GridCells(count);
-            var current = BlendPresets.FromKey(st.BlendKey);
-            for (var i = 0; i < BlendPresets.Order.Length; i++)
-            {
-                var p = BlendPresets.Order[i];
-                var on = current.HasValue && current.Value == p;
-                if (GUI.Toggle(cells[i], on, BlendPresets.Label(p), ButtonStyle(i, count)) && !on) SetBlend(BlendPresets.Key(p));
-            }
-            // 列の幅に入らない長い名前は「その他」のままにして、下に名前を出す
-            var moreName = BlendPresets.MoreLabel(st.BlendKey);
-            var moreText = BlendPresets.MoreButtonLabel(st.BlendKey);
-            // 前の描画で測った幅で決める（Layout と Repaint で行の数を変えないため）
-            var fits = _blendCellWidth <= 0f || ImguiSkin.Button.CalcSize(new GUIContent(moreText)).x <= _blendCellWidth;
-            if (Event.current.type == EventType.Repaint) _blendCellWidth = cells[count - 1].width;
-            if (!fits) moreText = BlendPresets.MoreButtonLabel(null);
-            var moreOn = moreName != null;
-            if (GUI.Toggle(cells[count - 1], moreOn, moreText, ButtonStyle(count - 1, count)) != moreOn) ShowBlendMenu(cells[count - 1]);
-            if (moreOn && !fits) GUILayout.Label("いまの重ね方：" + moreName, ImguiSkin.Note);
-
-            if (BlendPresets.IsLight(st.BlendKey))
-                GUILayout.Label("ライト系は、明るい髪だと白っぽくなったり、グラデーションの境目に色の線が出たりすることがあります。", ImguiSkin.Note);
-            if (!BlendPresets.FromKey(st.BlendKey).HasValue && BlendPresets.MoreLabel(st.BlendKey) == null && !string.IsNullOrEmpty(st.BlendKey))
-            {
-                GUILayout.Label("いまの設定：" + st.BlendKey + "（この画面のボタンにない設定です）", ImguiSkin.Note);
-            }
+            GUILayout.Label("色の重ね方", ImguiSkin.Bold);
+            var name = BlendKeys.Label(st.BlendKey) ?? st.BlendKey ?? "";
+            var tip = BlendKeys.IsLight(st.BlendKey) ? "ライト系は、明るい髪だと白っぽくなったり、グラデーションの境目に色の線が出たりすることがあります。" : "";
+            var content = new GUIContent(name + " ▾", tip);
+            var r = GUILayoutUtility.GetRect(content, ImguiSkin.Button, GUILayout.ExpandWidth(true));
+            if (GUI.Button(r, content, ImguiSkin.Button)) ShowBlendMenu(r);
         }
 
         void ShowBlendMenu(Rect r)
         {
             var menu = new GenericMenu();
             var current = Current.BlendKey;
-            for (var g = 0; g < BlendPresets.MoreGroups.Length; g++)
+            for (var g = 0; g < BlendKeys.Groups.Length; g++)
             {
                 if (g > 0) menu.AddSeparator("");
-                menu.AddDisabledItem(new GUIContent(BlendPresets.MoreGroups[g].Key));
-                foreach (var p in BlendPresets.MoreGroups[g].Value)
+                foreach (var p in BlendKeys.Groups[g])
                 {
                     var key = p.Key;
                     menu.AddItem(new GUIContent(p.Value), current == key, () =>
                     {
-                        SetBlend(key);
+                        if (Current.BlendKey != key) SetBlend(key);
                         MarkImguiDirty();
                     });
                 }
@@ -963,37 +908,42 @@ namespace AtelierCloveria.CustomHairColorTool
             PushBlend();
         }
 
-        static GUIStyle ButtonStyle(int index, int count) => ImguiSkin.Button;
-
-        // 同じ幅で1行に並べる（字の長さで幅が変わらないため）
-        static Rect[] GridCells(int count)
-        {
-            var style = ImguiSkin.Button;
-            var height = style.CalcSize(new GUIContent("標準")).y;
-            var row = GUILayoutUtility.GetRect(GUIContent.none, style, GUILayout.ExpandWidth(true), GUILayout.Height(height));
-            var gap = style.margin.left + style.margin.right;
-            var w = (row.width - gap * (count - 1)) / count;
-            var cells = new Rect[count];
-            for (var i = 0; i < count; i++) cells[i] = new Rect(row.x + i * (w + gap), row.y, w, row.height);
-            return cells;
-        }
-
         // only：その Decal だけに書く（ほかのパーツが読み直しで揺れないため）
         // _Cut の Decal は真ん中で切る毛束を単色で塗るため、根元の色を書く
-        void PushGradient(SingleGradationDecal only = null)
+        void PushGradient(SingleGradationDecal only = null, int stop = -1)
         {
+            KeepRepaintingScenes();
             HairColorCore.SetColoringMode(_target, _mode);
             var g = Grad(_mode, GradColor);
-            if (IsGradientMode)
+            if (!IsGradientMode)
             {
-                HairColorCore.SetDecalsGradientKeepSplits(only != null ? new[] { only } : (IList<SingleGradationDecal>)ModeDecals, CurrentGradientShape(), d => PartShape(d, g));
+                var grad = _target.ModeParts[_mode].Grad;
+                if (grad == null || _partIndex >= grad.ColorCount) return;
+            }
+            var decals = GradDecals;
+            if (only == null && !GradColorsMixed)
+            {
+                var shape = CurrentGradientShape();
+                HairColorCore.SetDecalsGradientKeepSplits(decals, shape, d => PartShape(d, g));
+                foreach (var d in decals) if (d != null) CopyGradColors(PartShape(d, g), shape);
+            }
+            else
+            {
+                var list = only != null ? new List<SingleGradationDecal> { only } : decals;
+                foreach (var d in list)
+                {
+                    if (d == null) continue;
+                    var s = PartShape(d, g);
+                    s.ThreeColors = g.Three;
+                    if (stop >= 0) SetGradStopColor(s, stop, GradStop(_mode, GradColor, stop));
+                }
+                HairColorCore.SetDecalsGradientEach(list, d => PartShape(d, g));
+            }
+            if (IsGradientMode || (only != null && decals.Count > 0 && only != decals[0]))
+            {
                 SceneView.RepaintAll();
                 return;
             }
-            var grad = _target.ModeParts[_mode].Grad;
-            if (grad == null || _partIndex >= grad.ColorCount) return;
-            var shape = CurrentGradientShape();
-            HairColorCore.SetDecalsGradientKeepSplits(only != null ? new[] { only } : (IList<SingleGradationDecal>)grad.Decals[_partIndex], shape, d => PartShape(d, g));
             // 単色の側は根元の色にそろえる（帯と光の追従に使うため）
             var root = GradStop(_mode, _partIndex, 0);
             var st = State(_mode, _partIndex);
@@ -1003,18 +953,17 @@ namespace AtelierCloveria.CustomHairColorTool
             var lead = CurrentDecal;
             if (lead != null && _target.ModeParts[_mode].Followers.TryGetValue(lead, out var followers))
                 foreach (var d in followers) if (d != null) HairColorCore.SetDecalColor(d, root.Color, root.Clear);
-            SyncGlowColorToHair(_mode, _partIndex, throttle: true);
             SceneView.RepaintAll();
         }
 
         void PushColor()
         {
-            if (IsGradientMode || ColorGradOn) { PushGradient(); return; }
+            KeepRepaintingScenes();
+            if (IsGradientMode || ColorGradOn) { PushGradient(SelectedGradDecal, CurrentStop); return; }
             var decal = CurrentDecal;
             if (decal == null) return;
             HairColorCore.SetColoringMode(_target, _mode);
             foreach (var d in WithFollowers(decal)) HairColorCore.SetDecalColor(d, Current.Color, Current.Clear);
-            SyncGlowColorToHair(_mode, _partIndex, throttle: true);
             SceneView.RepaintAll();
         }
 
@@ -1039,7 +988,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 // 混ぜ方は全部の色で共通（Decal ごとに1つしか持てないため）
                 HairColorCore.SetColoringMode(_target, _mode);
                 for (var i = 0; i < PartsPerMode; i++) State(_mode, i).BlendKey = Current.BlendKey;
-                foreach (var d in ModeDecals) HairColorCore.SetDecalBlendMode(d, Current.BlendKey);
+                foreach (var d in SelectedGradDecal != null ? new List<SingleGradationDecal> { SelectedGradDecal } : ModeDecals) HairColorCore.SetDecalBlendMode(d, Current.BlendKey);
                 SceneView.RepaintAll();
                 return;
             }
@@ -1051,8 +1000,15 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 // オフの単色の Decal にも書く（グラデをやめたときにそろえるため）
                 for (var i = 0; i < PartsPerMode; i++) GradStop(_mode, _partIndex, i).BlendKey = key;
+                var decals = _target.ModeParts[_mode].Grad.Decals[_partIndex];
+                var sel = SelectedGradDecal;
+                foreach (var d in sel != null ? new List<SingleGradationDecal> { sel } : decals) HairColorCore.SetDecalBlendMode(d, key);
+                if (sel != null && sel != decals[0])
+                {
+                    SceneView.RepaintAll();
+                    return;
+                }
                 State(_mode, _partIndex).BlendKey = key;
-                foreach (var d in _target.ModeParts[_mode].Grad.Decals[_partIndex]) HairColorCore.SetDecalBlendMode(d, key);
             }
             foreach (var d in WithFollowers(decal)) HairColorCore.SetDecalBlendMode(d, key);
             SceneView.RepaintAll();
@@ -1082,7 +1038,7 @@ namespace AtelierCloveria.CustomHairColorTool
             const float swatch = 22f;
             Color? picked = null;
 
-            var cur = new Rect(sq.x, sq.y, swatch + 22f, swatch); // 右端にスポイトのボタンが付くため
+            var cur = new Rect(Mathf.Max(rect.x, sq.x - swatch - 30f), sq.y, swatch + 22f, swatch); // 右端にスポイトのボタンが付くため
             EditorGUI.BeginChangeCheck();
             var c = EditorGUI.ColorField(cur, GUIContent.none, st.Color, true, false, false);
             if (EditorGUI.EndChangeCheck()) picked = c;
@@ -1090,7 +1046,7 @@ namespace AtelierCloveria.CustomHairColorTool
 
             if (ClearAvailable)
             {
-                var none = new Rect(sq.xMax - swatch, sq.y, swatch, swatch);
+                var none = new Rect(Mathf.Min(rect.xMax - swatch, sq.xMax + 8f), sq.y, swatch, swatch);
                 var keep = GUI.color;
                 if (st.Clear) GUI.color = Color.white;
                 NoneSwatch.Draw(none, st.Clear);
@@ -1102,11 +1058,25 @@ namespace AtelierCloveria.CustomHairColorTool
             }
 
             const float codeWidth = 64f;
-            var code = new Rect(Mathf.Min(sq.xMax - codeWidth + 14f, rect.xMax - codeWidth), sq.yMax - 18f, codeWidth, 18f);
+            var code = new Rect(Mathf.Min(sq.xMax + 20f, rect.xMax - codeWidth), sq.yMax - 18f, codeWidth, 18f);
             GUI.Label(new Rect(code.x - 12f, code.y, 12f, code.height), "#", ImguiSkin.Label);
             var now = ColorUtility.ToHtmlStringRGB(st.Color);
-            var typed = EditorGUI.DelayedTextField(code, now);
-            if (typed != now && ColorUtility.TryParseHtmlString("#" + typed.Trim().TrimStart('#'), out var fromCode)) picked = fromCode;
+            var editing = GUI.GetNameOfFocusedControl() == "chct-code" && EditorGUIUtility.editingTextField;
+            GUI.SetNextControlName("chct-code");
+            EditorGUI.BeginChangeCheck();
+            var typed = EditorGUI.TextField(code, editing && _codeText != null ? _codeText : now);
+            if (EditorGUI.EndChangeCheck())
+            {
+                // 6桁がそろった瞬間に入れる（確定を待たない）
+                _codeText = typed;
+                var hex = typed.Trim().TrimStart('#');
+                if (hex.Length == 6 && ColorUtility.TryParseHtmlString("#" + hex, out var fromCode) && ColorUtility.ToHtmlStringRGB(fromCode) != now)
+                {
+                    Undo.IncrementCurrentGroup();
+                    picked = fromCode;
+                }
+            }
+            if (!editing) _codeText = null;
 
             if (picked.HasValue) ApplyPickedColor(picked.Value);
         }
@@ -1133,18 +1103,11 @@ namespace AtelierCloveria.CustomHairColorTool
             st.Color = p;
             Color.RGBToHSV(p, out var h, out var sat, out var val);
             if (sat > 0f) st.Hue = h; // 灰色・黒・白は色合いを持たないため前のまま
-            st.Tone = ToneTable.Match(sat, val) ?? Tone.None;
             st.Clear = false;
             PushColor();
             _recentPending = true;
             _recentPendingColor = p;
             _recentPendingAt = EditorApplication.timeSinceStartup;
-        }
-
-        static Tone? ToneOf(PartState st)
-        {
-            Color.RGBToHSV(st.Color, out _, out var sat, out var val);
-            return ToneTable.Match(sat, val);
         }
 
         void DrawRecentSection(float width)
@@ -1174,7 +1137,6 @@ namespace AtelierCloveria.CustomHairColorTool
                     GUILayout.FlexibleSpace();
                 }
             }
-            GUILayout.Label("クリックでこの色にします。Alt＋クリックで最近の色から外します。", ImguiSkin.Note);
             if (clickedIndex < 0) return;
             if (alt)
             {
@@ -1190,7 +1152,6 @@ namespace AtelierCloveria.CustomHairColorTool
             st.Color = pick;
             Color.RGBToHSV(pick, out var hue, out _, out _);
             st.Hue = hue;
-            st.Tone = Tone.None;
             st.Clear = false;
             PushColor();
         }

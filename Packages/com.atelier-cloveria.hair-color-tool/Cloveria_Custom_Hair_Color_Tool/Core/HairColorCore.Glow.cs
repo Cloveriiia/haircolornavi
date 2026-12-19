@@ -81,6 +81,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 SetActiveWithUndo(g.Decals[c].gameObject, colorIndex >= 0);
                 SetDecalColor(g.Decals[c], colorIndex < 0 || c == colorIndex ? light : Color.black);
             }
+            if (colorIndex >= 0) TurnOffColorGlow(target);
             SetColoringMode(target, mode);
         }
 
@@ -194,6 +195,104 @@ namespace AtelierCloveria.CustomHairColorTool
                 so.FindProperty(nameof(HairGlowSetting.FlowMask)).objectReferenceValue = tex;
                 so.FindProperty(nameof(HairGlowSetting.FlowMaskTiling)).vector2Value = tiling;
             });
+        }
+
+        static readonly HashSet<GameObject> s_pausedGlows = new HashSet<GameObject>();
+        static readonly List<KeyValuePair<string, string>> s_pausedPaths = new List<KeyValuePair<string, string>>();
+
+        public static bool IsGlowPaused(GlowParts g) => g != null && s_pausedGlows.Contains(g.Node);
+
+        public static void SetGlowPaused(GlowParts g, bool paused, int side)
+        {
+            if (g == null) return;
+            if (paused)
+            {
+                s_pausedGlows.Add(g.Node);
+                var avatar = AvatarLookup.FindAvatarRoot(g.Node);
+                foreach (var d in g.Decals)
+                    if (d != null && avatar != null) s_pausedPaths.Add(new KeyValuePair<string, string>(avatar.name, PathUnder(d.transform, avatar.transform)));
+            }
+            else
+            {
+                ForgetGlowPause(g);
+                var light = side >= 0 && side < g.Decals.Length && g.Decals[side] != null ? GetDecalColor(g.Decals[side]) : Color.white;
+                for (var c = 0; c < g.Decals.Length; c++)
+                {
+                    var d = g.Decals[c];
+                    if (d == null) continue;
+                    var lit = c == side;
+                    if (side >= 0 && IsBlack(GetDecalColor(d)) == lit) SetDecalColorQuiet(d, lit ? light : Color.black);
+                }
+            }
+            foreach (var d in g.Decals)
+            {
+                if (d == null || d.gameObject.activeSelf == !paused) continue;
+                d.gameObject.SetActive(!paused);
+                NotifyGlowChanged(d.gameObject);
+            }
+        }
+
+        public static void ForgetGlowPause(GlowParts g)
+        {
+            if (g == null) return;
+            s_pausedGlows.Remove(g.Node);
+            var avatar = AvatarLookup.FindAvatarRoot(g.Node);
+            if (avatar == null) return;
+            var mine = new HashSet<string>(g.Decals.Where(d => d != null).Select(d => PathUnder(d.transform, avatar.transform)));
+            s_pausedPaths.RemoveAll(kv => kv.Key == avatar.name && mine.Contains(kv.Value));
+        }
+
+        public static void ForgetAllGlowPauses()
+        {
+            s_pausedGlows.Clear();
+            s_pausedPaths.Clear();
+        }
+
+        public static int PausedGlowSide(GlowParts g)
+        {
+            if (g == null) return -1;
+            var lit = Enumerable.Range(0, g.Decals.Length).Where(c => g.Decals[c] != null && !IsBlack(GetDecalColor(g.Decals[c]))).ToList();
+            return lit.Count == 1 ? lit[0] : -1;
+        }
+
+        internal static void WakePausedGlows(GameObject root)
+        {
+            var name = root.name.Replace("(Clone)", "").Trim();
+            foreach (var kv in s_pausedPaths)
+            {
+                if (kv.Key != name) continue;
+                var t = root.transform.Find(kv.Value);
+                if (t != null && !t.gameObject.activeSelf) t.gameObject.SetActive(true);
+            }
+        }
+
+        static string PathUnder(Transform t, Transform root)
+        {
+            var names = new List<string>();
+            for (; t != null && t != root; t = t.parent) names.Add(t.name);
+            names.Reverse();
+            return string.Join("/", names);
+        }
+
+        static void SetDecalColorQuiet(SingleGradationDecal d, Color c)
+        {
+            var so = new SerializedObject(d);
+            so.FindProperty(GradientProperty).gradientValue = new Gradient
+            {
+                mode = GradientMode.Blend,
+                colorKeys = new[] { new GradientColorKey(c, 0f), new GradientColorKey(c, 1f) },
+                alphaKeys = new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) },
+            };
+            so.ApplyModifiedPropertiesWithoutUndo();
+            NotifyGlowChanged(d.gameObject);
+            NotifyGlowChanged(d);
+        }
+
+        static void NotifyGlowChanged(UnityEngine.Object obj)
+        {
+#if AC_CHCT_NDMF_PRESENT
+            nadena.dev.ndmf.preview.ChangeNotifier.NotifyObjectUpdate(obj);
+#endif
         }
 
         // SerializedObject で書く（Prefab のインスタンスでは上書きとして残すため）

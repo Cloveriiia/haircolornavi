@@ -153,6 +153,21 @@ namespace AtelierCloveria.CustomHairColorTool
             }
             var rightPins = PinsOf("_Right", parts.right);
             var leftPins = PinsOf("_Left", parts.left);
+            bool PinHits(StrandIsland i, PinIslandSelector p) => Hits(i, new Ray(p.transform.position, p.transform.forward), p.transform.lossyScale.z * p.IslandSelectorRange);
+            var seamPins = rightPins.GetComponentsInChildren<PinIslandSelector>().Concat(leftPins.GetComponentsInChildren<PinIslandSelector>()).ToList();
+            foreach (var d in root.GetComponentsInChildren<SingleGradationDecal>(true).Where(d => HairColorCore.IsShadeGlow(d) && d.IslandSelector != null))
+            {
+                var own = new List<PinIslandSelector>();
+                StrandPicker.CollectStrandPins(d.IslandSelector.transform, own);
+                own.RemoveAll(p => !HairGlow.ActiveUnder(p.transform, d.IslandSelector.transform, ComputeContext.NullContext));
+                var hit = cut.Where(i => own.Any(p => PinHits(i, p))).ToList();
+                if (hit.Count == 0) continue;
+                var shade = new GameObject(d.IslandSelector.name + "_Seam").AddComponent<IslandSelectorOR>();
+                shade.transform.SetParent(selector.transform.parent, false);
+                Object.Instantiate(d.IslandSelector.gameObject, shade.transform, true);
+                foreach (var p in seamPins.Where(p => hit.Any(i => PinHits(i, p)))) Object.Instantiate(p.gameObject, shade.transform, true);
+                d.IslandSelector = shade;
+            }
 
             foreach (var d in decals)
             {

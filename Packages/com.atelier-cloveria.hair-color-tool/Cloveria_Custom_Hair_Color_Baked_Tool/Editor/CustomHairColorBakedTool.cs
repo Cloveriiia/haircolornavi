@@ -28,7 +28,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
     public static class BakedToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Baked_Tool";
-        public const string Version = "0.4.0";
+        public const string Version = "0.4.1";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string NdmfUrl = "https://ndmf.nadena.dev/";
@@ -385,7 +385,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
                 // （2枚までの Inner・2ton・Mesh は同じ色でも2つ並べる。ファイル名を変えないため）
                 var hex = CollectDecals(sub).Select(KeyColorsHex).ToList();
                 if (hex.Count > 2) hex = hex.Distinct().ToList();
-                if (hex.Count > 0) return SanitizeName("Custom_" + sub.name + "_" + string.Join("_", hex));
+                if (hex.Count > 0) return SanitizeName("Custom_" + sub.name + "_" + ShortColorsHex(hex));
             }
 
             return sub != null
@@ -406,6 +406,16 @@ namespace AtelierCloveria.CustomHairColorBakedTool
             var self = node.GetComponent<SingleGradationDecal>();
             if (self != null) { result.Add(self); return; }
             for (var i = 0; i < node.childCount; i++) Collect(node.GetChild(i), result);
+        }
+
+        const int LabelColorsMax = 6;
+
+        static string ShortColorsHex(List<string> hex)
+        {
+            var all = string.Join("_", hex);
+            var codes = all.Split('_');
+            if (codes.Length <= LabelColorsMax) return all;
+            return codes[0] + "_" + codes[1] + "_" + Hash128.Compute(all).ToString().Substring(0, 8).ToUpperInvariant();
         }
 
         static string KeyColorsHex(SingleGradationDecal decal)

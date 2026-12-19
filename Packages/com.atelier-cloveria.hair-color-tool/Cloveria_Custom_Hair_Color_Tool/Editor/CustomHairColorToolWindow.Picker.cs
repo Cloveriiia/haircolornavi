@@ -20,7 +20,6 @@ namespace AtelierCloveria.CustomHairColorTool
         [SerializeField] List<int> _pinOrigIds = new List<int>(); // Unpack した商品で「最初に戻す」に使う
         [SerializeField] List<bool> _pinOrigOn = new List<bool>();
         Dictionary<int, bool> _pinOrig;
-        readonly Dictionary<int, int> _pinBeforeUnpaint = new Dictionary<int, int>();
 
         bool _picking;
         ColoringMode _pickMode;
@@ -41,7 +40,8 @@ namespace AtelierCloveria.CustomHairColorTool
         [System.NonSerialized] ColoringProduct _pickGlowTarget;
         bool _pickDiffers;
         GUIStyle _sceneLabelStyle;
-        PickAction _pickAction = PickAction.Swap;
+        static readonly Color SceneLabelBack = new Color32(31, 35, 38, 240);
+        static readonly Color SceneLabelInk = new Color32(0xE8, 0xEE, 0xEC, 0xFF);
 
         const double PickMessageSeconds = 4.0;
         const double PickRecheckSeconds = 0.25;
@@ -92,6 +92,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 var want = HairColorCore.GetOriginalStrandPinActive(pin, PinOriginals);
                 if (want.HasValue && pin.gameObject.activeSelf != want.Value) { _pickDiffers = true; break; }
             }
+            RefreshPalettePick(ps);
         }
 
         // オフだと TTT はその Decal で何も塗らない（単色も目印で塗る毛束を決めるため単色にも効く）
@@ -136,6 +137,10 @@ namespace AtelierCloveria.CustomHairColorTool
                 PausePickGlow();
             }
             _picking = true;
+            ShowScenePalette();
+            GUIUtility.keyboardControl = 0;
+            rootVisualElement.focusable = true;
+            rootVisualElement.Focus();
             SetPickMessage(null);
             SceneView.RepaintAll();
             Repaint();
@@ -153,6 +158,7 @@ namespace AtelierCloveria.CustomHairColorTool
             foreach (var kv in _pickMouseMoveBefore) if (kv.Key != null) kv.Key.wantsMouseMove = kv.Value;
             _pickMouseMoveBefore.Clear();
             _picking = false;
+            HideScenePalette();
             _pickHover = -1;
             _pickIslands = null;
             _pickMatchedTo = null;
@@ -168,7 +174,9 @@ namespace AtelierCloveria.CustomHairColorTool
             _pickGlowSide = side;
             _pickGlowMode = (int)_mode;
             _pickGlowTarget = _target;
-            HairColorCore.SetGlowingColorIndex(_target, _mode, -1);
+            HairColorCore.SetGlowPaused(_target.ModeParts[_mode].Glow, true, side);
+            WatchPickSaving(true);
+            KeepRepaintingScenes();
             QueueRefresh(); // Refresh の中から呼ばれることがあるため
         }
 
@@ -181,11 +189,102 @@ namespace AtelierCloveria.CustomHairColorTool
             var target = _pickGlowTarget != null && _pickGlowTarget.IsValid ? _pickGlowTarget : _target;
             _pickGlowSide = -1;
             _pickGlowTarget = null;
-            if (target == null || !target.IsValid || !target.Has(mode)) return;
+            WatchPickSaving(false);
+            if (target == null || !target.IsValid || !target.Has(mode))
+            {
+                HairColorCore.ForgetAllGlowPauses();
+                return;
+            }
             var g = target.ModeParts[mode].Glow;
-            if (g == null || HairColorCore.GetGlowingColorIndex(g) >= 0) return;
-            HairColorCore.SetGlowingColorIndex(target, mode, side);
+            if (g == null)
+            {
+                HairColorCore.ForgetAllGlowPauses();
+                return;
+            }
+            if (HairColorCore.GetGlowingColorIndex(g) >= 0) HairColorCore.ForgetGlowPause(g);
+            else HairColorCore.SetGlowPaused(g, false, side);
+            KeepRepaintingScenes();
             QueueRefresh();
+        }
+
+        void KeepPickGlowAfterUndo()
+        {
+            if (!_picking) return;
+            if (_target == null || !_target.IsValid || !_target.Has(_mode)) return;
+            var g = _target.ModeParts[_mode].Glow;
+            if (g == null) return;
+            if (HairColorCore.GetGlowingColorIndex(g) >= 0)
+            {
+                HairColorCore.ForgetGlowPause(g);
+                _pickGlowSide = -1;
+                _pickGlowTarget = null;
+                WatchPickSaving(false);
+                return;
+            }
+            if (!HairColorCore.IsGlowPaused(g))
+            {
+                var was = _pickGlowSide;
+                if (was >= 0 && _pickGlowMode == (int)_mode && was < g.Decals.Length && g.Decals[was] != null && HairColorCore.PausedGlowSide(g) == was)
+                {
+                    _pickGlowTarget = _target;
+                    HairColorCore.SetGlowPaused(g, true, was);
+                    WatchPickSaving(true);
+                    return;
+                }
+                _pickGlowSide = -1;
+                return;
+            }
+            var side = HairColorCore.PausedGlowSide(g);
+            if (side < 0) HairColorCore.ForgetGlowPause(g);
+            _pickGlowSide = side;
+            _pickGlowMode = (int)_mode;
+            _pickGlowTarget = side >= 0 ? _target : null;
+        }
+
+        bool _pickSavingWatched;
+        bool _pickGlowWokeForSave;
+
+        void WatchPickSaving(bool on)
+        {
+            if (_pickSavingWatched == on) return;
+            _pickSavingWatched = on;
+            if (on)
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.sceneSaving += OnPickSceneSaving;
+                UnityEditor.SceneManagement.EditorSceneManager.sceneSaved += OnPickSceneSaved;
+            }
+            else
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.sceneSaving -= OnPickSceneSaving;
+                UnityEditor.SceneManagement.EditorSceneManager.sceneSaved -= OnPickSceneSaved;
+            }
+        }
+
+        GlowParts PausedGlow
+        {
+            get
+            {
+                if (_pickGlowSide < 0) return null;
+                var target = _pickGlowTarget != null && _pickGlowTarget.IsValid ? _pickGlowTarget : _target;
+                var mode = (ColoringMode)_pickGlowMode;
+                return target != null && target.IsValid && target.Has(mode) ? target.ModeParts[mode].Glow : null;
+            }
+        }
+
+        void OnPickSceneSaving(UnityEngine.SceneManagement.Scene scene, string path)
+        {
+            var g = PausedGlow;
+            if (g == null || g.Node == null || g.Node.scene != scene || !HairColorCore.IsGlowPaused(g)) return;
+            HairColorCore.SetGlowPaused(g, false, _pickGlowSide);
+            _pickGlowWokeForSave = true;
+        }
+
+        void OnPickSceneSaved(UnityEngine.SceneManagement.Scene scene)
+        {
+            if (!_pickGlowWokeForSave) return;
+            _pickGlowWokeForSave = false;
+            var g = PausedGlow;
+            if (g != null && _picking) HairColorCore.SetGlowPaused(g, true, _pickGlowSide);
         }
 
         void SetPickMessage(string msg)
@@ -271,70 +370,15 @@ namespace AtelierCloveria.CustomHairColorTool
             if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.EnteredPlayMode) StopPicking();
         }
 
-        // Scene のクリックとバッチの確かめの両方から呼ぶ。1クリック＝Undo 1回
-        PickResult PickAt(Ray ray, PickAction action)
-        {
-            if (!EnsurePickIslands()) return PickResult.NoPin;
-            var i = StrandPicker.RaycastStrand(_pickIslands, ray, out _);
-            if (i < 0) return PickResult.NoChange;
-            return PickIslandAt(i, action == PickAction.Unpaint);
-        }
-
         // Alt＋クリックは何もしない（Scene の回転に譲る。Use もしない）
         bool TryPickClick(Event e, Ray ray)
         {
             if (e == null || e.type != EventType.MouseDown || e.button != 0) return false;
             if (e.alt) return false;
-            PickAt(ray, _pickAction);
+            PaintAt(ray);
             try { e.Use(); } catch (System.Exception) { } // バッチの確かめで作った Event でも落ちないように
             return true;
         }
-
-        void SetPickAction(PickAction a)
-        {
-            if (_pickAction == a) return;
-            _pickAction = a;
-            SaveUiPrefs();
-            SceneView.RepaintAll();
-        }
-
-        PickResult PickIslandAt(int islandIndex, bool exclude)
-        {
-            // Pairs の添字は _pickMatchedTo（EnsurePickIslands のあとの今の StrandColorPins）
-            var ps = _pickMatchedTo;
-            if (ps == null || ps != CurrentPins || _pickIslands == null || islandIndex < 0 || islandIndex >= _pickIslands.Count) return PickResult.NoPin;
-            var isl = _pickIslands[islandIndex];
-            var name = isl.Pairs.Count > 0 ? ps.Pairs[isl.Pairs[0]].Name : isl.Renderer != null ? isl.Renderer.name : "";
-
-            Undo.IncrementCurrentGroup();
-            Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
-            var group = Undo.GetCurrentGroup();
-            var result = HairColorCore.ToggleStrandColor(ps, isl.Pairs, exclude, out var side, PinOriginals, _pinBeforeUnpaint);
-            Undo.CollapseUndoOperations(group);
-
-            switch (result)
-            {
-                case PickResult.Cut:
-                    SetPickMessage(name + "：この毛束は真ん中で分かれる毛束なので、ここでは変えられません。");
-                    break;
-                case PickResult.NoPin:
-                    SetPickMessage("この毛束の目印が見つかりません（ポーズ・シェイプキーを初期に戻してから、もう一度「シーン上で毛束を選ぶ」を押してください）。");
-                    break;
-                case PickResult.NoChange:
-                    SetPickMessage(name + "：もう" + SideText(side) + "になっています。");
-                    break;
-                default:
-                    SetPickMessage(name + "：" + (ps.Kind == PinKind.Paint && side == 0 ? "塗るに戻しました" : SideText(side) + "にしました") + "（Ctrl+Z で戻せます）。");
-                    _strandNoticePending = ps.Kind == PinKind.Paint ? StrandTabLabel(_mode) + "で選んだ毛束" : ColoringModes.Get(_mode).Label + "の分け方";
-                    break;
-            }
-            SceneView.RepaintAll();
-            Refresh();
-            Repaint();
-            return result;
-        }
-
-        string SideText(int side) => PaintPick ? (side == 0 ? "塗る" : "デフォルトの髪") : side >= 0 ? PartLabel(_mode, side) : "デフォルトの髪";
 
         void ResetPick()
         {
@@ -343,36 +387,38 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             var group = Undo.GetCurrentGroup();
-            var n = HairColorCore.ResetStrandColors(ps, PinOriginals);
+            var n = ResetPinsToBaseline(ps);
             Undo.CollapseUndoOperations(group);
-            _pinBeforeUnpaint.Clear();
             _strandNoticePending = null;
-            SetPickMessage(n > 0 ? StrandTabLabel(_mode) + "前に戻しました（" + n + " か所）。" : StrandTabLabel(_mode) + "前のままです。");
+            var back = Baseline(_mode) != null ? "最初の塗り分け" : "商品の最初の塗り分け";
+            SetPickMessage(n > 0 ? back + "に戻しました（" + n + " か所）。" : back + "のままです。");
             SceneView.RepaintAll();
             Refresh();
             Repaint();
-        }
-
-        string HoverText()
-        {
-            var ps = _pickMatchedTo;
-            if (ps == null || ps != CurrentPins || _pickIslands == null || _pickHover < 0 || _pickHover >= _pickIslands.Count) return null;
-            var isl = _pickIslands[_pickHover];
-            if (isl.Pairs.Count == 0) return (isl.Renderer != null ? isl.Renderer.name : "") + "（この毛束の目印が見つかりません。ポーズ・シェイプキーを初期に戻してください）";
-            var p = ps.Pairs[isl.Pairs[0]];
-            if (isl.Pairs.Any(i => ps.Pairs[i].IsCut)) return p.Name + "（真ん中で分かれる毛束。変えられません）";
-            if (ps.Kind == PinKind.Paint) return p.Name + (p.OnA ? "（いま 塗る → クリックでデフォルトの髪）" : "（いま デフォルトの髪 → クリックで塗る）");
-            var now = p.OnC ? 2 : p.OnB ? 1 : p.OnA ? 0 : -1;
-            if (_pickAction == PickAction.Unpaint) return p.Name + (now < 0 ? "（いま デフォルトの髪 → クリックで前の色に戻す）" : "（いま " + SideText(now) + " → クリックでデフォルトの髪）");
-            var next = ps.ColorCount > 2 ? (now < 0 ? 0 : (now + 1) % 3) : now == 0 ? 1 : 0;
-            return p.Name + "（いま " + SideText(now) + " → クリックで " + SideText(next) + "）";
         }
 
         GUIStyle SceneLabelStyle
         {
             get
             {
-                if (_sceneLabelStyle == null) _sceneLabelStyle = new GUIStyle(EditorStyles.helpBox) { fontSize = 12, fontStyle = FontStyle.Bold, wordWrap = false };
+                if (_sceneLabelStyle != null && _sceneLabelStyle.normal.background != null) return _sceneLabelStyle;
+                var back = new Texture2D(1, 1, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                back.SetPixel(0, 0, SceneLabelBack);
+                back.Apply(false, true);
+                _sceneLabelStyle = new GUIStyle(EditorStyles.label)
+                {
+                    fontSize = 12,
+                    fontStyle = FontStyle.Bold,
+                    wordWrap = false,
+                    alignment = TextAnchor.MiddleLeft,
+                    padding = new RectOffset(8, 8, 3, 3),
+                    border = new RectOffset(),
+                };
+                foreach (var s in new[] { _sceneLabelStyle.normal, _sceneLabelStyle.hover, _sceneLabelStyle.active, _sceneLabelStyle.focused })
+                {
+                    s.background = back;
+                    s.textColor = SceneLabelInk;
+                }
                 return _sceneLabelStyle;
             }
         }
@@ -398,10 +444,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 }
             }
 
-            if (e.type == EventType.MouseDown && e.button == 0) TryPickClick(e, HandleUtility.GUIPointToWorldRay(e.mousePosition));
+            if (e.type == EventType.MouseDown && e.button == 0 && !OverScenePalette(sv)) TryPickClick(e, HandleUtility.GUIPointToWorldRay(e.mousePosition));
 
-            if (e.type == EventType.Repaint && _pickIslands != null && _pickHover >= 0 && _pickHover < _pickIslands.Count)
-                StrandPicker.DrawStrandOutline(_pickIslands[_pickHover], new Color(1f, 0.9f, 0f, 0.8f), sv.camera.transform.position);
+            if (e.type == EventType.Repaint) DrawPickHover(sv);
 
             Handles.BeginGUI();
             var y = 10f;
@@ -409,24 +454,11 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 if (string.IsNullOrEmpty(s)) return;
                 var size = SceneLabelStyle.CalcSize(new GUIContent(s));
-                GUI.Label(new Rect(10f, y, Mathf.Min(size.x + 8f, sv.position.width - 20f), 24f), s, SceneLabelStyle);
+                GUI.Label(new Rect(52f, y, Mathf.Min(size.x + 8f, sv.position.width - 62f), 24f), s, SceneLabelStyle);
                 y += 28f;
             }
-            if (PaintPick)
-            {
-                Line(StrandTabLabel(_mode) + "：髪をクリックして、塗らない毛束（デフォルトの髪）を選択中（Esc で完了）");
-                Line("クリック＝塗る ⇄ デフォルトの髪 を切り替える");
-            }
-            else
-            {
-                Line(StrandTabLabel(_mode) + "：髪をクリックして分け方を変更中（Esc で完了）");
-                Line(_pickAction == PickAction.Unpaint
-                    ? "クリック＝デフォルトの髪にする（もう一度クリックで戻す）"
-                    : CurrentPins.ColorCount > 2
-                        ? "クリック＝" + PartLabel(_mode, 0) + " → " + PartLabel(_mode, 1) + " → " + PartLabel(_mode, 2) + " の順に変える"
-                        : "クリック＝" + PartLabel(_mode, 0) + " ⇄ " + PartLabel(_mode, 1) + " を入れ替える");
-            }
-            Line(HoverText());
+            PaletteSceneLines(Line);
+            Line(PaletteHoverText());
             if (!string.IsNullOrEmpty(_pickMessage) && EditorApplication.timeSinceStartup - _pickMessageAt < PickMessageSeconds) Line(_pickMessage);
             Handles.EndGUI();
         }

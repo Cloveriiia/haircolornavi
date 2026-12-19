@@ -16,23 +16,24 @@ namespace AtelierCloveria.CustomHairColorTool
     // 画面の言葉（変えるのはここだけ）
     static class UiText
     {
-        public const string TabPick = "色を選ぶ";
+        public const string TabPickHead = "テンプレートから";
+        public const string TabPickTail = "色を選ぶ";
+        public const string TabPick = TabPickHead + TabPickTail;
         public const string TabCustom = "カスタムする";
-        public const string SubColor = "色";
-        public const string SubGlow = "発光調整";
-        public const string StrandSuffix = "調整"; // モードの名前に付ける
-        public const string StrandTabPaint = "毛束調整"; // 単色・グラデーション用
         public const string ResetSplits = "境目を初期位置に戻す";
+        public const string SameColors = "全パーツを同じ色にする";
+        public const string FlipGrad = "根元と毛先を逆にする";
+        public const string ModesLocked = "ほかの塗り方にするときは「" + TabPick + "」に戻って選び直します。";
         public const string GateStartFrom = "をベースにする";
         public const string GateStartDefault = "デフォルトの髪をベースにする";
         public const string GateContinue = "前回の続きから編集";
         public const string GateContinueNone = "（まだありません）";
         public const string InfoMissing = "この髪の色のセットが見つかりません。BOOTH で買った商品の unitypackage を入れてください。";
         public const string InfoShop = "BOOTH のショップを開く";
-        public static string InfoToolTooOld(string need) => "この商品には道具 " + need + " 以上が必要です。VCC（ALCOM）で Cloveria Custom Hair Color Tool を更新してください。";
+        public static string InfoToolTooOld(string need) => "この商品にはツール " + need + " 以上が必要です。VCC（ALCOM）で Cloveria Custom Hair Color Tool を更新してください。";
     }
 
-    // 注意・色・発光調整の注意と見本は IMGUIContainer のまま、ほかは UI Toolkit
+    // 注意・色・光の注意は IMGUIContainer のまま、ほかは UI Toolkit
     // タブや絞り込みは EditorPrefs の見るだけの状態。Hierarchy に書くのはボタン・タイル・つまみを押したときだけ
     public sealed partial class CustomHairColorToolWindow
     {
@@ -213,6 +214,11 @@ namespace AtelierCloveria.CustomHairColorTool
                 if (!float.IsNaN(w) && w > 1f) _imguiWidth = w;
 #if !TTT_ABSENT
                 if (Event.current.rawType == EventType.MouseUp) OnMouseReleased();
+                if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape && _picking && GUIUtility.keyboardControl == 0)
+                {
+                    StopPicking();
+                    Event.current.Use();
+                }
 #endif
                 draw();
 #if !TTT_ABSENT
@@ -253,35 +259,26 @@ namespace AtelierCloveria.CustomHairColorTool
 #else
         // ---- 見るだけの状態（[SerializeField] にしない。Undo.RecordObject(this) の巻き戻しでタブが戻るため）----
         enum TopTab { Pick = 0, Custom = 1 }
-        enum SubTab { Color = 0, Grad = 1, Strand = 2, Glow = 3 } // Grad は未使用（EditorPrefs の値の並びを保つため残す）
 
         const string PrefTopTab = ToolInfo.ToolName + ".UI.TopTab";
-        const string PrefSubTab = ToolInfo.ToolName + ".UI.SubTab";
         const string PrefPickFilter = ToolInfo.ToolName + ".UI.PickFilter";
-        const string PrefPickAction = ToolInfo.ToolName + ".UI.PickAction";
 
         TopTab _topTab = TopTab.Pick;
         bool _topTabDecided; // 覚えた値が無ければ最初の Refresh で Custom のオン・オフから決める
-        SubTab _subTab = SubTab.Color;
         string _pickFilter = FilterAll;
 
         void LoadUiPrefs()
         {
             _topTabDecided = EditorPrefs.HasKey(PrefTopTab);
             _topTab = EditorPrefs.GetInt(PrefTopTab, 0) == 1 ? TopTab.Custom : TopTab.Pick;
-            var sub = EditorPrefs.GetInt(PrefSubTab, 0);
-            _subTab = sub >= 0 && sub <= 3 ? (SubTab)sub : SubTab.Color;
             _pickFilter = EditorPrefs.GetString(PrefPickFilter, FilterAll);
             if (string.IsNullOrEmpty(_pickFilter)) _pickFilter = FilterAll;
-            _pickAction = EditorPrefs.GetInt(PrefPickAction, 0) == 1 ? PickAction.Unpaint : PickAction.Swap;
         }
 
         void SaveUiPrefs()
         {
             EditorPrefs.SetInt(PrefTopTab, (int)_topTab);
-            EditorPrefs.SetInt(PrefSubTab, (int)_subTab);
             EditorPrefs.SetString(PrefPickFilter, _pickFilter ?? FilterAll);
-            EditorPrefs.SetInt(PrefPickAction, (int)_pickAction);
         }
 
         // 初回は Custom がオンなら「カスタムする」。2回目からは覚えた方（Refresh では切り替えない）
@@ -302,6 +299,7 @@ namespace AtelierCloveria.CustomHairColorTool
         public void CreateGUI()
         {
             _imguis.Clear();
+            ResetExtraLabels();
             var body = BuildFrame();
 
             _detailHost = new VisualElement();
@@ -331,7 +329,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _uiScroll.verticalScroller.valueChanged += v => _scroll.y = v;
             _uiScroll.schedule.Execute(() => { if (_uiScroll != null) _uiScroll.scrollOffset = new Vector2(0f, restore); }).StartingIn(30);
 
-            // 保険の見比べ（読むだけ）。メッシュ調整のメッセージを消すのもここ
+            // 保険の見比べ（読むだけ）。塗ったときのメッセージを消すのもここ
             rootVisualElement.schedule.Execute(() => SyncUI(false)).Every(500);
 
             _uiBuilt = true;
@@ -348,6 +346,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _syncQueued = true;
             rootVisualElement.schedule.Execute(() =>
             {
+                if (!_syncQueued) return;
                 _syncQueued = false;
                 SyncUI(false);
             });
@@ -359,9 +358,10 @@ namespace AtelierCloveria.CustomHairColorTool
         void SyncUI(bool force)
         {
             if (!_uiBuilt || _detailHost == null) return;
+            _syncQueued = false;
             var valid = _target != null && _target.IsValid;
             var changed = SyncTarget(valid);
-            Show(_panelWarnings, valid && (_bakedMaterialFound || _inactiveNode != null || SelectorOffNode() != null));
+            Show(_panelWarnings, valid && (_bakedMaterialFound || _materialMismatch || _inactiveNode != null || SelectorOffNode() != null));
             Show(_tabsRow, valid);
             var pick = valid && _topTab == TopTab.Pick;
             var custom = valid && _topTab == TopTab.Custom;
@@ -374,6 +374,7 @@ namespace AtelierCloveria.CustomHairColorTool
             Show(_bakeCard, custom && BakedToolPresent);
             if (changed || force || _refreshedSinceSync) MarkImguiDirty();
             _refreshedSinceSync = false;
+            SyncScenePalette();
         }
 
         void MarkImguiDirty()
@@ -404,7 +405,7 @@ namespace AtelierCloveria.CustomHairColorTool
         bool SyncTarget(bool valid)
         {
             var sig = valid
-                ? "ok|" + AvatarName() + "|" + _productName + "|" + AutoFoundMessage() + "|" + GetHierarchyPath(_target.Custom.transform)
+                ? "ok|" + AvatarName() + "|" + _productName + "|" + AutoFoundMessage() + "|" + GetHierarchyPath(_target.Custom.transform) + "|" + _productCount
                 : "nf|" + _infoState + "|" + _infoNeed + "|" + BuildNotFoundMessage();
             if (sig == _sigTarget) return false;
             _sigTarget = sig;
@@ -441,11 +442,13 @@ namespace AtelierCloveria.CustomHairColorTool
             if (auto != null) fold.Add(Note(auto));
             if (!string.IsNullOrEmpty(_productName)) fold.Add(Note("商品：" + _productName));
             fold.Add(Note("Hierarchy の場所：" + GetHierarchyPath(_target.Custom.transform)));
+            fold.Add(Note("色を選んでも見た目が変わらないときは、メニューの Tools > NDM Framework > Configure Previews でプレビューがオフになっていないか確認してください。"));
             fold.Add(MakeButton("Hierarchy で「Custom」を選択", "chct-btn--small", () =>
             {
                 if (_target != null && _target.IsValid) Selection.activeGameObject = _target.Custom;
             }));
             _detailHost.Add(fold);
+            SyncTargetExtras();
             return true;
         }
 
@@ -461,6 +464,7 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 var tab = t;
                 var el = new Label(t == TopTab.Pick ? UiText.TabPick : UiText.TabCustom);
+                if (t == TopTab.Pick) BreakWhenNarrow(el, UiText.TabPickHead, UiText.TabPickTail);
                 el.AddToClassList("chct-tab");
                 el.AddToClassList(HeadingClass);
                 el.AddManipulator(new Clickable(() => OnTopTabClicked((int)tab)));
@@ -475,6 +479,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var t = tab == 1 ? TopTab.Custom : TopTab.Pick;
             _topTabDecided = true;
             if (_topTab == t) return;
+            if (t == TopTab.Pick) StopPicking();
             _topTab = t;
             Show(_strandNoticeBox, false);
             SaveUiPrefs();
@@ -536,6 +541,18 @@ namespace AtelierCloveria.CustomHairColorTool
             if (!string.IsNullOrEmpty(extraClass)) b.AddToClassList(extraClass);
             b.AddManipulator(new Clickable(onClick));
             return b;
+        }
+
+        static void BreakWhenNarrow(Label label, string head, string tail)
+        {
+            label.RegisterCallback<GeometryChangedEvent>(_ =>
+            {
+                var width = label.contentRect.width;
+                if (float.IsNaN(width) || width < 1f) return;
+                var need = label.MeasureTextSize(head + tail, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).x;
+                var text = need > width + 0.5f ? head + "\n" + tail : head + tail;
+                if (label.text != text) label.text = text;
+            });
         }
 
         static Label Chip(string text, Action onClick)

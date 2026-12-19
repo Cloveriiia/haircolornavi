@@ -35,12 +35,7 @@ namespace AtelierCloveria.CustomHairColorTool
         public bool ModesShare;
         public readonly List<PinIslandSelector> AllPins = new List<PinIslandSelector>(); // 真ん中で切る毛束の目印は入れない
         public List<PinPair> Pairs = new List<PinPair>();
-    }
-
-    public enum PickAction
-    {
-        Swap = 0, // デフォルトの髪の毛束は 1色目に戻す
-        Unpaint = 1,
+        public readonly List<AddedStrandColor> Added = new List<AddedStrandColor>();
     }
 
     public enum PickResult
@@ -75,7 +70,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 StrandPicker.CollectStrandPins(or.transform, lists[c]);
             }
             if (ps.Sides[0] == ps.Sides[1] || lists[0].Count == 0 || lists[1].Count == 0) return null;
-            var third = mt.Decals.Count > 2 ? mt.Decals[2] : null;
+            var third = mt.Decals.Count > 2 && !IsAddedColor(mt.Decals[2]) ? mt.Decals[2] : null;
             var thirdOr = third != null ? third.IslandSelector as IslandSelectorOR : null;
             if (thirdOr != null && thirdOr != ps.Sides[0] && thirdOr != ps.Sides[1] && UnderSelectors(thirdOr.transform, product))
             {
@@ -105,6 +100,7 @@ namespace AtelierCloveria.CustomHairColorTool
             ps.AllPins.AddRange(lists[2]);
             ps.Pairs = StrandPicker.PairStrandPins(lists[0], lists[1], cut, ps.ColorCount > 2 ? lists[2] : null);
             ps.PresetsShare = PresetsSharePins(product, info, ps);
+            DetectAddedSides(ps, mt, product);
             return ps;
         }
 
@@ -310,6 +306,11 @@ namespace AtelierCloveria.CustomHairColorTool
         public static void CopyPresetStrandSides(StrandColorPins ps, PresetColor tile, List<SingleGradationDecal> src, SingleGradationDecal first, SingleGradationDecal second, SingleGradationDecal third)
         {
             if (ps == null || ps.PresetsShare || ps.ColorCount < 3) return;
+            WritePins(PresetStrandWrites(ps, tile, src, first, second, third));
+        }
+
+        internal static List<(GameObject go, bool on)> PresetStrandWrites(StrandColorPins ps, PresetColor tile, List<SingleGradationDecal> src, SingleGradationDecal first, SingleGradationDecal second, SingleGradationDecal third)
+        {
             var node = tile.Node.transform;
             List<PinIslandSelector> PinsOf(SingleGradationDecal lead)
             {
@@ -334,7 +335,7 @@ namespace AtelierCloveria.CustomHairColorTool
                     foreach (var pin in SidePins(p, k)) if (pin != null && pin.gameObject.activeSelf != on) writes.Add((pin.gameObject, on));
                 }
             }
-            WritePins(writes);
+            return writes;
         }
 
         static PickResult WritePins(List<(GameObject go, bool on)> writes)
@@ -353,7 +354,7 @@ namespace AtelierCloveria.CustomHairColorTool
         internal static bool? GetOriginalStrandPinActive(PinIslandSelector pin, IDictionary<int, bool> fallback)
         {
             if (pin == null) return null;
-            var src = PrefabUtility.GetCorrespondingObjectFromSource(pin.gameObject);
+            var src = PrefabUtility.GetCorrespondingObjectFromOriginalSource(pin.gameObject);
             if (src != null) return src.activeSelf;
             if (fallback != null && fallback.TryGetValue(pin.gameObject.GetInstanceID(), out var on)) return on;
             return null;
@@ -368,23 +369,31 @@ namespace AtelierCloveria.CustomHairColorTool
                 var want = GetOriginalStrandPinActive(pin, fallback);
                 if (want.HasValue && pin.gameObject.activeSelf != want.Value) writes.Add((pin.gameObject, want.Value));
             }
-            if (writes.Count == 0) return 0;
+            KeepAddedPainted(ps, writes);
+            var removed = RemoveAddedPins(ps);
+            if (writes.Count == 0) return removed;
             Undo.RecordObjects(writes.Select(w => (Object)w.go).ToArray(), UndoLabel);
             foreach (var w in writes)
             {
                 w.go.SetActive(w.on);
                 RecordInstanceChange(w.go);
             }
-            return writes.Count;
+            return writes.Count + removed;
         }
 
         // materials が null なら全部
         internal static List<Renderer> FindStrandPickRenderers(ColoringProduct target, StrandColorPins ps, out HashSet<Material> materials)
         {
             materials = null;
+            if (target == null || target.Avatar == null || ps == null) return new List<Renderer>();
+            return FindDecalRenderers(target, ps.AllDecals.Count > 0 ? (IEnumerable<SingleGradationDecal>)ps.AllDecals : ps.Decals, out materials);
+        }
+
+        internal static List<Renderer> FindDecalRenderers(ColoringProduct target, IEnumerable<SingleGradationDecal> decals, out HashSet<Material> materials)
+        {
+            materials = null;
             var renderers = new List<Renderer>();
-            if (target == null || target.Avatar == null || ps == null) return renderers;
-            var decals = ps.AllDecals.Count > 0 ? (IEnumerable<SingleGradationDecal>)ps.AllDecals : ps.Decals;
+            if (target == null || target.Avatar == null) return renderers;
             var manual = decals.Where(d => d != null && d.RendererSelector != null && d.RendererSelector.Mode == RendererSelectMode.Manual).ToList();
             if (manual.Count > 0)
             {
