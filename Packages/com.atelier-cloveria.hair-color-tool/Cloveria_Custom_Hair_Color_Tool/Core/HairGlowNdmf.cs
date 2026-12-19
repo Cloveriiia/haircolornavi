@@ -30,7 +30,9 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             InPhase(BuildPhase.Transforming)
                 .BeforePlugin("net.rs64.tex-trans-tool")
-                .Run(HairGlowPass.Instance)
+                .Run(HairOverlaySlotPass.Instance)
+                .PreviewingWith(new HairOverlaySlotFilter())
+                .Then.Run(HairGlowPass.Instance)
                 .PreviewingWith(new HairGlowFilter())
                 .Then.Run(HairEmptyDecalPass.Instance)
                 .Then.Run(HairShapeKeyZeroPass.Instance)
@@ -44,7 +46,8 @@ namespace AtelierCloveria.CustomHairColorTool
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("net.rs64.tex-trans-tool")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run(HairFlowUvPass.Instance)
+                .Run(HairOverlaySlotRestorePass.Instance)
+                .Then.Run(HairFlowUvPass.Instance)
                 .PreviewingWith(new HairFlowBakedFilter())
                 .Then.Run(HairShapeKeyRestorePass.Instance)
                 .PreviewingWith(new HairShapeKeyRestoreFilter())
@@ -147,23 +150,28 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         internal static List<SkinnedMeshRenderer> FindDecalTargetRenderers(GameObject avatar, ComputeContext context)
+            => FindDecalTargetRenderers(avatar, context, out _, out _, out _);
+
+        internal static List<SkinnedMeshRenderer> FindDecalTargetRenderers(GameObject avatar, ComputeContext context, out HashSet<ObjectReference> materials, out HashSet<Renderer> manual, out HashSet<string> properties)
         {
             var result = new List<SkinnedMeshRenderer>();
             var decals = context.GetComponentsInChildren<SingleGradationDecal>(avatar, true);
+            var targets = materials = new HashSet<ObjectReference>();
+            manual = new HashSet<Renderer>();
+            properties = new HashSet<string>();
             var productRoot = GetProductRoot(FindProductUnder(avatar));
             if (productRoot == null || !HairGlow.ActiveUnder(productRoot.transform, avatar.transform, context)) return result;
-            var materials = new HashSet<ObjectReference>();
-            var manual = new HashSet<Renderer>();
             foreach (var d in decals)
             {
                 if (!d.transform.IsChildOf(productRoot.transform)) continue;
+                properties.Add(context.Observe(d, x => (string)x.TargetPropertyName));
                 if (context.Observe(d, x => x.RendererSelector.Mode) == net.rs64.TexTransTool.RendererSelectMode.Manual)
                     manual.UnionWith(context.Observe(d, x => x.RendererSelector.ManualSelections.ToArray(), (a, b) => a.SequenceEqual(b)).Where(r => r != null));
                 else if (context.Observe(d, x => x.RendererSelector.UseMaterialFilteringForAutoSelect))
                     foreach (var m in context.Observe(d, x => x.RendererSelector.AutoSelectFilterMaterials.ToArray(), (a, b) => a.SequenceEqual(b))) if (m != null) materials.Add(ObjectRegistry.GetReference(m));
             }
             foreach (var smr in context.GetComponentsInChildren<SkinnedMeshRenderer>(avatar, true))
-                if (manual.Contains(smr) || context.Observe(smr, x => x.sharedMaterials, (a, b) => a.SequenceEqual(b)).Any(m => m != null && materials.Contains(ObjectRegistry.GetReference(m))))
+                if (manual.Contains(smr) || context.Observe(smr, x => x.sharedMaterials, (a, b) => a.SequenceEqual(b)).Any(m => m != null && targets.Contains(ObjectRegistry.GetReference(m))))
                     result.Add(smr);
             return result;
         }

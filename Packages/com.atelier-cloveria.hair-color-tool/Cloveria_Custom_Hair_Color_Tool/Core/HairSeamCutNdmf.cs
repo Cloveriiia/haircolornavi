@@ -199,7 +199,7 @@ namespace AtelierCloveria.CustomHairColorTool
             return copy;
         }
 
-        static void SetMesh(Renderer r, Mesh mesh)
+        internal static void SetMesh(Renderer r, Mesh mesh)
         {
             if (!(r is SkinnedMeshRenderer smr)) { r.GetComponent<MeshFilter>().sharedMesh = mesh; return; }
             var bounds = smr.localBounds;
