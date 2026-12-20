@@ -328,8 +328,8 @@ namespace AtelierCloveria.CustomHairColorTool
             foreach (var s in settings)
             {
                 if (!HairGlow.ActiveUnder(s.transform, root.transform, ComputeContext.NullContext) || !HairGlow.IsUsable(s)) continue;
-                HairColorCore.AddCutGlowDecals(root, s);
-                foreach (var d in s.GetComponentsInChildren<SingleGradationDecal>(true)) d.Padding = Mathf.Max(d.Padding, HairGlow.EdgePadding);
+                var pads = HairColorCore.GlowPaddings(root, s, HairColorCore.AddCutGlowDecals(root, s));
+                foreach (var d in s.GetComponentsInChildren<SingleGradationDecal>(true)) d.Padding = Mathf.Max(pads.TryGetValue(d, out var p) ? p : d.Padding, HairGlow.EdgePadding);
                 HairFlowUv.Keep(context, s);
                 // 元が同じかで見る（先に動いた別のプラグインが複製に差し替えていても当てるため）
                 var blackOf = new Dictionary<ObjectReference, Texture2D>();
@@ -626,8 +626,9 @@ namespace AtelierCloveria.CustomHairColorTool
             return pairs;
         }
 
-        internal static void AddCutGlowDecals(GameObject avatar, HairGlowSetting s)
+        internal static List<(SingleGradationDecal glow, SingleGradationDecal cut)> AddCutGlowDecals(GameObject avatar, HairGlowSetting s)
         {
+            var added = new List<(SingleGradationDecal glow, SingleGradationDecal cut)>();
             foreach (var (glow, cut) in CutGlowPairs(avatar, s))
             {
                 var go = new GameObject(cut.name + GlowSuffix);
@@ -637,7 +638,44 @@ namespace AtelierCloveria.CustomHairColorTool
                 var d = go.AddComponent<SingleGradationDecal>();
                 EditorUtility.CopySerialized(glow, d);
                 d.IslandSelector = cut.IslandSelector;
+                added.Add((d, cut));
             }
+            return added;
+        }
+
+        internal static Dictionary<SingleGradationDecal, float> GlowPaddings(GameObject avatar, HairGlowSetting s, List<(SingleGradationDecal glow, SingleGradationDecal cut)> cutGlows)
+        {
+            var pads = new Dictionary<SingleGradationDecal, float>();
+            var custom = s.transform;
+            while (custom != null && !NameIs(custom, CustomNodeName)) custom = custom.parent;
+            var target = custom != null ? BuildColoringProduct(avatar, custom.gameObject) : null;
+            if (target == null) return pads;
+            bool Paints(SingleGradationDecal d) => d != null && d.gameObject.activeSelf && GetDecalGradientRaw(d).alphaKeys.Any(a => a.alpha > 0f);
+            float? ColorPadding(ColoringModeParts mt, int c)
+            {
+                var painting = IsPerColorGradientOn(mt.Grad, c) ? mt.Grad.Decals[c].Where(Paints).ToList() : new[] { mt.Decals[c] }.Where(Paints).ToList();
+                return painting.Count > 0 ? painting.Max(d => d.Padding) : (float?)null;
+            }
+            foreach (var mt in target.ModeParts.Values)
+            {
+                if (mt.Glow == null || mt.Glow.Node != s.gameObject) continue;
+                for (var c = 0; c < mt.Glow.Decals.Length; c++)
+                    if (ColorPadding(mt, c) is float p) pads[mt.Glow.Decals[c]] = p;
+            }
+            foreach (var (glow, cut) in cutGlows)
+                if (Paints(cut)) pads[glow] = cut.Padding;
+            var mode = IsColorGlowSetting(s) ? GetColoringMode(target) : null;
+            if (!mode.HasValue) return pads;
+            var g = FindColorGlow(target);
+            if (g == null || g.Node != s.gameObject) return pads;
+            var src = ColorGlowSourcesFor(target, mode.Value, s);
+            var parts = target.ModeParts[mode.Value];
+            var widest = parts.Decals.Concat(parts.Followers.Values.SelectMany(f => f))
+                .Concat(parts.Grad != null ? Enumerable.Range(0, parts.Grad.ColorCount).Where(c => IsPerColorGradientOn(parts.Grad, c)).SelectMany(c => parts.Grad.Decals[c]) : Enumerable.Empty<SingleGradationDecal>())
+                .Where(d => d != null).Select(d => d.Padding).DefaultIfEmpty(0f).Max();
+            for (var i = 0; i < g.Decals.Length; i++)
+                pads[g.Decals[i]] = i < src.Count && IsColorGlowOf(g.Decals[i], src[i]) ? src[i].Hair.Padding : widest;
+            return pads;
         }
 
         static void DrawInsideY01(StrandIsland isl, Matrix4x4 toLocal, System.Action<Vector2, float> vertex)
