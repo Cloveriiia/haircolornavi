@@ -37,7 +37,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 .Then.Run(HairEmptyDecalPass.Instance)
                 .Then.Run(HairShapeKeyZeroPass.Instance)
                 .PreviewingWith(new HairShapeKeyZeroFilter())
-                .Then.Run(HairSeamCutPass.Instance);
+                .Then.Run(HairSeamCutPass.Instance)
+                .Then.Run(HairUvWrapPass.Instance)
+                .PreviewingWith(new HairUvWrapFilter());
 
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
@@ -46,7 +48,8 @@ namespace AtelierCloveria.CustomHairColorTool
             InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("net.rs64.tex-trans-tool")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run(HairOverlaySlotRestorePass.Instance)
+                .Run(HairUvWrapRestorePass.Instance)
+                .Then.Run(HairOverlaySlotRestorePass.Instance)
                 .Then.Run(HairFlowUvPass.Instance)
                 .PreviewingWith(new HairFlowBakedFilter())
                 .Then.Run(HairShapeKeyRestorePass.Instance)
@@ -326,6 +329,7 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 if (!HairGlow.ActiveUnder(s.transform, root.transform, ComputeContext.NullContext) || !HairGlow.IsUsable(s)) continue;
                 HairColorCore.AddCutGlowDecals(root, s);
+                foreach (var d in s.GetComponentsInChildren<SingleGradationDecal>(true)) d.Padding = Mathf.Max(d.Padding, HairGlow.EdgePadding);
                 HairFlowUv.Keep(context, s);
                 // 元が同じかで見る（先に動いた別のプラグインが複製に差し替えていても当てるため）
                 var blackOf = new Dictionary<ObjectReference, Texture2D>();
@@ -361,6 +365,8 @@ namespace AtelierCloveria.CustomHairColorTool
 
     static class HairGlow
     {
+        public const float EdgePadding = 1f;
+
         // TTT のオン・オフの判定に合わせる（アバター自身のオン・オフは見ない）
         public static bool ActiveUnder(Transform t, Transform avatar, ComputeContext context)
         {
@@ -560,33 +566,49 @@ namespace AtelierCloveria.CustomHairColorTool
                 var shade = !solid && keys.All(k => k.color.maxColorComponent <= 0f);
                 if (!solid) GL.Clear(true, false, Color.black);
                 (solid ? s_glowPaintMat : s_glowBlendMat).SetPass(0);
+                var uvs = new List<Vector2>();
+                var colors = new List<Color>();
                 void Vertex(Vector2 uv, float y)
                 {
                     // TTT が書く画素と同じ値にするため、リニアのときは色をリニアに直す
-                    if (solid) GL.Color(linear ? keys[0].color.linear : keys[0].color);
+                    if (solid) colors.Add(linear ? keys[0].color.linear : keys[0].color);
                     else
                     {
                         var c = grad.Evaluate(Mathf.Clamp01(y));
                         var p = new Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a);
                         // 黒いぼかしは、ビルドと同じく見た目の明るさのまま混ぜる
-                        if (shade && linear) GL.Color(new Color(0f, 0f, 0f, 1f - Mathf.GammaToLinearSpace(1f - c.a)));
-                        else GL.Color(linear ? p.linear : p);
+                        if (shade && linear) colors.Add(new Color(0f, 0f, 0f, 1f - Mathf.GammaToLinearSpace(1f - c.a)));
+                        else colors.Add(linear ? p.linear : p);
                     }
-                    GL.Vertex3(uv.x, uv.y, 0f);
+                    uvs.Add(uv);
                 }
-                GL.Begin(GL.TRIANGLES);
                 foreach (var isl in islands)
                 {
                     if (isl.Pairs.Count == 0 || !targets.Contains(isl.Renderer.sharedMaterials[isl.SubMesh])) continue;
                     if (clip) DrawInsideY01(isl, toLocal, Vertex);
-                    else for (var i = 0; i < isl.TriUv.Length; i++) Vertex(isl.TriUv[i], toLocal.MultiplyPoint3x4(isl.TriWorld[i]).y);
+                    else for (var i = 0; i < isl.TriUv.Length; i++) Vertex(isl.TriUv[i] - HairUvWrap.TileOf(isl.TriUv, i), toLocal.MultiplyPoint3x4(isl.TriWorld[i]).y);
                 }
-                GL.End();
+                foreach (var shift in GlowEdgeShifts(size))
+                {
+                    GL.Begin(GL.TRIANGLES);
+                    for (var i = 0; i < uvs.Count; i++)
+                    {
+                        GL.Color(colors[i]);
+                        GL.Vertex3(uvs[i].x + shift.x, uvs[i].y + shift.y, 0f);
+                    }
+                    GL.End();
+                }
             }
             GL.PopMatrix();
             RenderTexture.active = prev;
             GL.sRGBWrite = prevSrgb;
             return rt;
+        }
+
+        static Vector2[] GlowEdgeShifts(int size)
+        {
+            var t = 1f / size;
+            return new[] { Vector2.zero, new Vector2(t, t), new Vector2(-t, t), new Vector2(t, -t), new Vector2(-t, -t) };
         }
 
         internal static List<(SingleGradationDecal glow, SingleGradationDecal cut)> CutGlowPairs(GameObject avatar, HairGlowSetting s)
@@ -623,7 +645,8 @@ namespace AtelierCloveria.CustomHairColorTool
             for (var i = 0; i + 2 < isl.TriUv.Length; i += 3)
             {
                 var poly = new List<(Vector2 uv, float y)>(5);
-                for (var k = 0; k < 3; k++) poly.Add((isl.TriUv[i + k], toLocal.MultiplyPoint3x4(isl.TriWorld[i + k]).y));
+                var tile = HairUvWrap.TileOf(isl.TriUv, i);
+                for (var k = 0; k < 3; k++) poly.Add((isl.TriUv[i + k] - tile, toLocal.MultiplyPoint3x4(isl.TriWorld[i + k]).y));
                 poly = ClipY(ClipY(poly, 0f, 1f), 1f, -1f);
                 for (var k = 1; k + 1 < poly.Count; k++)
                 {
