@@ -10,7 +10,9 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using nadena.dev.ndmf;
+using nadena.dev.ndmf.animator;
 using nadena.dev.ndmf.preview;
+using net.rs64.TexTransTool;
 using net.rs64.TexTransTool.Decal;
 using net.rs64.TexTransTool.IslandSelector;
 using UnityEditor;
@@ -39,16 +41,18 @@ namespace AtelierCloveria.CustomHairColorTool
                 .PreviewingWith(new HairShapeKeyZeroFilter())
                 .Then.Run(HairSeamCutPass.Instance)
                 .Then.Run(HairUvWrapPass.Instance)
-                .PreviewingWith(new HairUvWrapFilter());
+                .PreviewingWith(new HairUvWrapFilter())
+                .Then.Run(HairPatternFindPass.Instance);
 
             InPhase(BuildPhase.Transforming)
                 .AfterPlugin("nadena.dev.modular-avatar")
                 .Run(HairShapeKeyRezeroPass.Instance);
 
-            InPhase(BuildPhase.Optimizing)
+            var optimizing = InPhase(BuildPhase.Optimizing)
                 .AfterPlugin("net.rs64.tex-trans-tool")
-                .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run(HairUvWrapRestorePass.Instance)
+                .BeforePlugin("com.anatawa12.avatar-optimizer");
+            optimizing.WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run(HairPatternSweepPass.Instance));
+            optimizing.Run(HairUvWrapRestorePass.Instance)
                 .Then.Run(HairOverlaySlotRestorePass.Instance)
                 .Then.Run(HairFlowUvPass.Instance)
                 .PreviewingWith(new HairFlowBakedFilter())
@@ -69,6 +73,45 @@ namespace AtelierCloveria.CustomHairColorTool
         public override string DisplayName => "塗る毛束の無い Decal を外す";
 
         protected override void Execute(BuildContext context) => HairColorCore.HideEmptyDecals(context.AvatarRootObject);
+    }
+
+    sealed class HairPatternState
+    {
+        public readonly List<Transform> Roots = new List<Transform>();
+        public readonly HashSet<Transform> Made = new HashSet<Transform>();
+    }
+
+    sealed class HairPatternFindPass : Pass<HairPatternFindPass>
+    {
+        public override string DisplayName => "カラーパターンの根を控える";
+
+        protected override void Execute(BuildContext context)
+        {
+            var s = context.GetState<HairPatternState>();
+            foreach (var r in HairColorCore.PatternRoots(context.AvatarRootObject))
+            {
+                s.Roots.Add(r);
+                foreach (var c in r.GetComponentsInChildren<ITexTransToolStableComponent>(true))
+                    for (var t = ((Component)c).transform; t != null && t != r.parent; t = t.parent) s.Made.Add(t);
+            }
+        }
+    }
+
+    sealed class HairPatternSweepPass : Pass<HairPatternSweepPass>
+    {
+        public override string DisplayName => "空になったカラーパターンの GameObject を消す";
+
+        protected override void Execute(BuildContext context)
+        {
+            var s = context.GetState<HairPatternState>();
+            var roots = s.Roots.Where(t => t != null).ToList();
+            if (roots.Count == 0) return;
+            var anim = context.Extension<AnimatorServicesContext>();
+            var referenced = HairColorCore.ReferencedObjects(context.AvatarRootObject);
+            bool Keep(Transform t) => !s.Made.Contains(t) || t.GetComponents<Component>().Length > 1 || referenced.Contains(t.gameObject)
+                || anim.AnimationIndex.GetClipsForObjectPath(anim.ObjectPathRemapper.GetVirtualPathForObject(t)).Any();
+            foreach (var t in roots) HairColorCore.RemoveEmptyObjects(t, Keep);
+        }
     }
 
     sealed class HairShapeKeyZeroPass : Pass<HairShapeKeyZeroPass>
@@ -132,6 +175,41 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             for (var p = t; p != null; p = p.parent) if (NameIs(p, SelectorsNodeName)) return true;
             return false;
+        }
+
+        internal static IEnumerable<Transform> PatternRoots(GameObject root) =>
+            root.GetComponentsInChildren<Transform>(true)
+                .Where(t => NameIs(t, CustomNodeName) && BuildColoringProduct(root, t.gameObject) != null)
+                .Select(t => t.parent);
+
+        internal static HashSet<GameObject> ReferencedObjects(GameObject root)
+        {
+            var result = new HashSet<GameObject>();
+            foreach (var c in root.GetComponentsInChildren<Component>(true))
+            {
+                if (c == null || c is Transform) continue;
+                var p = new SerializedObject(c).GetIterator();
+                var enter = true;
+                while (p.Next(enter))
+                {
+                    enter = p.propertyType != SerializedPropertyType.String;
+                    if (p.propertyType != SerializedPropertyType.ObjectReference) continue;
+                    if (p.objectReferenceValue is GameObject g) result.Add(g);
+                    else if (p.objectReferenceValue is Component k && k != c) result.Add(k.gameObject);
+                }
+            }
+            return result;
+        }
+
+        internal static void RemoveEmptyObjects(Transform t, System.Func<Transform, bool> keep)
+        {
+            if (keep(t)) return;
+            if (t.GetComponentsInChildren<Transform>(true).All(x => !keep(x)))
+            {
+                Object.DestroyImmediate(t.gameObject);
+                return;
+            }
+            foreach (var c in t.Cast<Transform>().ToList()) RemoveEmptyObjects(c, keep);
         }
 
         static bool SelectsNothing(AbstractIslandSelector s)
