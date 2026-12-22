@@ -20,7 +20,7 @@ namespace AtelierCloveria.CustomHairColorTool
     public static class ToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Tool";
-        public const string Version = "0.10.8";
+        public const string Version = "0.11.0";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string ShopUrl = "https://atelier-cloveria.booth.pm/";
@@ -854,6 +854,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 {
                     var on = kv.Key == mode && (GetGlowingColorIndex(g) >= 0 || IsGlowPaused(g)) && !colorGlowOn;
                     SetActiveWithUndo(g.Node, on);
+                    if (on) FitWaveColors(target, mode, g);
                     glowRoot = g.Root;
                     glowOn |= on;
                 }

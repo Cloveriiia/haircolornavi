@@ -107,12 +107,12 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         // lilToon の発光は「発光の画像 × 色」のため、色の明るさが強さになる
-        public static float GetGlowStrength(GlowParts g) => g != null ? g.Setting.Strength : 0.6f;
+        public static float GetGlowStrength(GlowParts g) => g == null ? 0.6f : g.Setting.WaveOn ? g.Setting.WaveStrength : g.Setting.Strength;
 
         public static void SetGlowStrength(GlowParts g, float s)
         {
             if (g == null) return;
-            WriteSetting(g, so => so.FindProperty(nameof(HairGlowSetting.Strength)).floatValue = s);
+            WriteSetting(g, so => so.FindProperty(g.Setting.WaveOn ? nameof(HairGlowSetting.WaveStrength) : nameof(HairGlowSetting.Strength)).floatValue = s);
         }
 
         // ---- 流れる光 ----
@@ -186,6 +186,7 @@ namespace AtelierCloveria.CustomHairColorTool
         public static void SetGlowPattern(GlowParts g, int index)
         {
             if (g == null || index < 0 || index >= GlowPatterns.Length) return;
+            TurnOffGlowWave(g);
             var p = GlowPatterns[index];
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GUIDToAssetPath(p.Guid));
             if (tex == null) return;

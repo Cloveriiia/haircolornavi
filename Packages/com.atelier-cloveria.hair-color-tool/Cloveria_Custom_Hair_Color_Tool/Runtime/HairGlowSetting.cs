@@ -38,5 +38,13 @@ namespace AtelierCloveria.CustomHairColorTool
         public int[] ColorIndices = new int[0];
 
         public bool MenuToggle = false;
+
+        public bool WaveOn = false;
+        public bool WaveAuto = true;
+        public Color WaveColorA = Color.white;
+        public Color WaveColorB = Color.white;
+        public float WaveSeconds = 0f;
+        public float WaveBreath = 0f;
+        public float WaveStrength = 0f;
     }
 }

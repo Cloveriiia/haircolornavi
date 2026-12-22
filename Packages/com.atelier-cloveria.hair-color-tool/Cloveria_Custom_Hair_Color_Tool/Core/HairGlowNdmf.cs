@@ -56,7 +56,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 .AfterPlugin("net.rs64.tex-trans-tool")
                 .BeforePlugin("com.anatawa12.avatar-optimizer");
             optimizing.WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run(HairPatternSweepPass.Instance));
-            optimizing.Run(HairUvWrapRestorePass.Instance)
+            optimizing.Run(HairWavePass.Instance)
+                .PreviewingWith(new HairGlowFilter(true))
+                .Then.Run(HairUvWrapRestorePass.Instance)
                 .PreviewingWith(new HairSeamCutPreviewFilter())
                 .Then.Run(HairOverlaySlotRestorePass.Instance)
                 .Then.Run(HairFlowUvPass.Instance)
@@ -413,6 +415,14 @@ namespace AtelierCloveria.CustomHairColorTool
                 if (!HairGlow.ActiveUnder(s.transform, root.transform, ComputeContext.NullContext) || !HairGlow.IsUsable(s)) continue;
                 var pads = HairColorCore.GlowPaddings(root, s, HairColorCore.AddCutGlowDecals(root, s));
                 foreach (var d in s.GetComponentsInChildren<SingleGradationDecal>(true)) d.Padding = Mathf.Max(pads.TryGetValue(d, out var p) ? p : d.Padding, HairGlow.EdgePadding);
+                var wave = HairColorCore.IsWave(s);
+                var look = wave ? HairWave.Look(s, HairColorCore.WaveBandOf(s)) : default;
+                if (wave)
+                {
+                    foreach (var d in s.GetComponentsInChildren<SingleGradationDecal>(true)) d.Gradient = HairColorCore.PaintedGlow(s, d.Gradient);
+                    context.GetState<HairWaveState>().Looks.Add(look);
+                }
+                else if (s.WaveOn) HairColorCore.RepaintColorGlow(root, s);
                 HairFlowUv.Keep(context, s);
                 // 元が同じかで見る（先に動いた別のプラグインが複製に差し替えていても当てるため）
                 var blackOf = new Dictionary<ObjectReference, Texture2D>();
@@ -431,6 +441,7 @@ namespace AtelierCloveria.CustomHairColorTool
                             // 焼き込みツールは元の名前で始まるかで探す
                             copy = new Material(m) { name = m.name + "_Glow" };
                             HairGlow.Apply(copy, s, black);
+                            if (wave) HairWave.Reserve(copy, look);
                             context.AssetSaver.SaveAsset(copy);
                             // 登録しないと色の Decal まで当たらなくなる（TTT は対象のマテリアルかをこの台帳で見るため）
                             ObjectRegistry.RegisterReplacedObject(m, copy);
@@ -493,15 +504,20 @@ namespace AtelierCloveria.CustomHairColorTool
 
     // TTT のプレビューは元のマテリアル（発光の画像が空）で当て先を決めるため、光る毛束は自前で塗る
     // 塗り方は TTT の Decal に合わせる（並び順に塗り、後ろの Decal が上に乗る）
+    // ウェーブは TTT の後に置く（TTT のプレビューも同じ Decal を発光の画像へ塗り、先に置くとアルファが不透明に戻るため）
     sealed class HairGlowFilter : IRenderFilter
     {
+        readonly bool _wave;
+
+        public HairGlowFilter(bool wave = false) => _wave = wave;
+
         public ImmutableList<RenderGroup> GetTargetGroups(ComputeContext context)
         {
             var groups = ImmutableList.CreateBuilder<RenderGroup>();
             foreach (var root in context.GetAvatarRoots())
             {
                 var s = ActiveSetting(context, root);
-                if (s == null) continue;
+                if (s == null || context.Observe(s, HairColorCore.IsWave) != _wave) continue;
                 var targets = context.Observe(s, x => x.TargetMaterials.Where(m => m != null).ToArray(), (a, b) => a.SequenceEqual(b));
                 var renderers = context.GetComponentsInChildren<Renderer>(root, true)
                     .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
@@ -526,9 +542,14 @@ namespace AtelierCloveria.CustomHairColorTool
             if (s == null) return Task.FromResult<IRenderFilterNode>(new HairGlowNode()); // NDMF は返したノードの OnFrame・Dispose を呼ぶため、空でも返す
             context.Observe(s, x => (x.EmissionPrefix, x.Strength, x.FlowMask, x.FlowMaskTiling, x.FlowOn, x.FlowReverse, x.FlowSpeed));
             context.Observe(s, x => x.BlackMaps.ToArray(), (a, b) => a.SequenceEqual(b));
+            context.Observe(s, x => (x.WaveOn, x.WaveColorA, x.WaveColorB, x.WaveSeconds, x.WaveBreath, x.WaveStrength));
 
             // 下地ごとに1枚（アップロード時に TTT が下地ごとに1枚描くのに合わせる）
             var node = new HairGlowNode();
+            var still = _wave ? context.Observe(HairColorCore.WavePreview) : 0;
+            var (colorA, colorB) = HairColorCore.WaveBandColors(s);
+            if (_wave) node.Band = still == 1 ? HairColorCore.DrawWaveBand(colorB, colorA) : HairColorCore.DrawWaveBand(colorA, colorB);
+            var look = HairWave.Look(s, node.Band);
             var mapOf = new Dictionary<Material, RenderTexture>();
             for (var i = 0; i < s.TargetMaterials.Length; i++)
             {
@@ -538,6 +559,13 @@ namespace AtelierCloveria.CustomHairColorTool
                 var sameBlack = new HashSet<Material>(s.TargetMaterials.Where((t, j) => t != null && s.BlackMaps[j] == black));
                 var map = HairColorCore.PaintGlowMap(context, s, black.width, group.Renderers, sameBlack);
                 node.Maps.Add(map);
+                if (_wave)
+                {
+                    var painted = map;
+                    map = new RenderTexture(painted.width, painted.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = painted.name, hideFlags = HideFlags.HideAndDontSave };
+                    HairWave.MoveLightToAlpha(painted, map);
+                    node.Maps.Add(map);
+                }
                 foreach (var t in sameBlack) mapOf[t] = map;
             }
             node.Flow = HairFlowMeshes.Create(context, root, s, proxyPairs);
@@ -550,6 +578,7 @@ namespace AtelierCloveria.CustomHairColorTool
                     if (om[i] == null || pm[i] == null || !mapOf.TryGetValue(om[i], out var map)) continue;
                     var copy = new Material(pm[i]) { name = pm[i].name + "_Glow" };
                     HairGlow.Apply(copy, s, map);
+                    if (_wave) HairWave.Apply(copy, look, map, still >= 0);
                     node.Flow?.Swap(om[i], copy);
                     ObjectRegistry.RegisterReplacedObject(pm[i], copy);
                     node.Materials.Add(copy);
@@ -568,6 +597,7 @@ namespace AtelierCloveria.CustomHairColorTool
         public readonly List<Material> Materials = new List<Material>();
         public readonly Dictionary<Renderer, Material[]> ByOriginal = new Dictionary<Renderer, Material[]>();
         public HairFlowMeshes Flow;
+        public Texture2D Band;
 
         public RenderAspects WhatChanged => RenderAspects.Material | RenderAspects.Texture | RenderAspects.Mesh;
 
@@ -586,6 +616,7 @@ namespace AtelierCloveria.CustomHairColorTool
             Materials.Clear();
             foreach (var map in Maps) { map.Release(); Object.DestroyImmediate(map); }
             Maps.Clear();
+            if (Band != null) Object.DestroyImmediate(Band);
         }
     }
 
@@ -621,7 +652,7 @@ namespace AtelierCloveria.CustomHairColorTool
             foreach (var d in context.GetComponentsInChildren<SingleGradationDecal>(s.gameObject, true))
             {
                 if (!context.ActiveInHierarchy(d.gameObject)) continue;
-                var grad = context.Observe(d, x => GetDecalGradientRaw(x), SameKeys);
+                var grad = PaintedGlow(s, context.Observe(d, x => GetDecalGradientRaw(x), SameKeys));
                 var selector = context.Observe(d, x => x.IslandSelector);
                 if (selector == null) continue;
                 layers.Add((grad, context.ObserveTransformPosition(d.transform).worldToLocalMatrix, ActivePins(selector.transform), clipAll));
@@ -629,7 +660,7 @@ namespace AtelierCloveria.CustomHairColorTool
             foreach (var (glow, cut) in CutGlowPairs(AvatarLookup.FindAvatarRoot(s.gameObject), s))
             {
                 if (!context.ActiveInHierarchy(glow.gameObject)) continue;
-                var grad = context.Observe(glow, x => GetDecalGradientRaw(x), SameKeys);
+                var grad = PaintedGlow(s, context.Observe(glow, x => GetDecalGradientRaw(x), SameKeys));
                 var selector = context.Observe(cut, x => x.IslandSelector);
                 layers.Add((grad, context.ObserveTransformPosition(cut.transform).worldToLocalMatrix, ActivePins(selector.transform), true));
             }

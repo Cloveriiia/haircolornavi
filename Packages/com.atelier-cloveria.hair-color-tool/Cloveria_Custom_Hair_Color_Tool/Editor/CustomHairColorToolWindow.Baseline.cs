@@ -755,6 +755,7 @@ namespace AtelierCloveria.CustomHairColorTool
             }
             EditorUtility.SetDirty(to);
             PrefabUtility.RecordPrefabInstancePropertyModifications(to);
+            HairColorCore.CopyWave(toOwn ? cg : own, toOwn ? own : cg);
         }
 
         bool ColorClearFor(int k) => !ColoringModes.Get(_mode).IsGradient && PartClear(_mode, k);
@@ -790,7 +791,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var many = GlowLitSet.Length >= 2;
             var own = OwnColorPossible;
             Show(_glowSourceEls[1], own);
-            _glowSourceEls[1].SetEnabled(!many);
+            _glowSourceEls[1].SetEnabled(!many && !_glowWave);
             if (ready && (!GlowCardInView || _dragUndoGroup >= 0)) return;
             var text = ready ? GlowNoteText() : null;
             _glowFadeAutoWarn.text = text ?? "";

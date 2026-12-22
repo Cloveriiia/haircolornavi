@@ -661,6 +661,7 @@ namespace AtelierCloveria.CustomHairColorTool
     {
         static readonly string[] SeamBlendKeys = { BlendKeys.Normal, BlendKeys.HardLight, BlendKeys.LinearLight, BlendKeys.Overlay, BlendKeys.Screen, BlendKeys.SoftLight, BlendKeys.Color, BlendKeys.Hue, BlendKeys.Mul, BlendKeys.PinLight };
         static Material s_seamBlendMat;
+        static Material SeamBlendMaterial => s_seamBlendMat != null ? s_seamBlendMat : s_seamBlendMat = new Material(Shader.Find("Hidden/AtelierCloveria/HairSeamBlend")) { hideFlags = HideFlags.HideAndDontSave };
 
         internal static int SeamBlendMode(string key) => System.Array.IndexOf(SeamBlendKeys, key);
 
@@ -675,9 +676,8 @@ namespace AtelierCloveria.CustomHairColorTool
         internal static void PaintSeamSide(RenderTexture rt, Gradient grad, System.Func<Vector3, float> y, List<StrandIsland> islands, System.Func<Vector3, float> side, Texture baseMap, int mode)
         {
             if (s_glowPaintMat == null) s_glowPaintMat = GlowPaintMaterial(BlendMode.Zero, CompareFunction.Always);
-            if (s_seamBlendMat == null) s_seamBlendMat = new Material(Shader.Find("Hidden/AtelierCloveria/HairSeamBlend")) { hideFlags = HideFlags.HideAndDontSave };
             var linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
-            var mat = baseMap == null ? s_glowPaintMat : s_seamBlendMat;
+            var mat = baseMap == null ? s_glowPaintMat : SeamBlendMaterial;
             if (baseMap != null)
             {
                 mat.SetTexture("_BaseTex", baseMap);

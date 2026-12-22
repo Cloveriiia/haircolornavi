@@ -175,14 +175,15 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             var unlit = new Gradient { mode = hair.mode, colorKeys = hair.colorKeys.Select(k => new GradientColorKey(Color.black, k.time)).ToArray(), alphaKeys = hair.alphaKeys };
             if (!lit) return unlit;
-            if (s == null || !s.TipFade) return hair;
+            var wave = s != null && IsWave(s);
+            if (s == null || !s.TipFade) return wave ? WhiteGradient(hair) : hair;
             var fade = FadeSpan(hair, s, autoOk, span);
             return new Gradient
             {
                 mode = hair.mode,
                 colorKeys = FadeTimes(fade, hair.colorKeys.Select(k => k.time)).Select(t =>
                 {
-                    var c = hair.Evaluate(t);
+                    var c = wave ? Color.white : hair.Evaluate(t);
                     var r = FadeAt(t, fade);
                     return new GradientColorKey(new Color(c.r * r, c.g * r, c.b * r), t);
                 }).ToArray(),
@@ -364,6 +365,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var autoOk = ColorGlowHasGradient(target, mode, -1);
             var cutOn = src.Any(x => x.Cut && x.Hair.gameObject.activeSelf);
             for (var i = 0; i < src.Count; i++) CopyToColorGlow(src[i], g.Decals[i], lit == null || lit.Contains(src[i].Color), autoOk, cutOn);
+            FitWaveColors(target, mode, g);
         }
 
         static void RebuildColorGlow(GlowParts g, List<GlowSrc> src, SingleGradationDecal look)
@@ -388,14 +390,34 @@ namespace AtelierCloveria.CustomHairColorTool
         static bool IsColorGlowOf(SingleGradationDecal glow, GlowSrc x)
             => NameIs(glow.transform, x.Name) && glow.IslandSelector == x.Selector && (glow.transform.lossyScale - x.Shape.transform.lossyScale).sqrMagnitude < 1e-8f;
 
+        static Gradient ColorGlowGradientOf(GlowSrc x, HairGlowSetting setting, bool lit, bool autoOk)
+        {
+            if (x.Shade) return ShadeGradient(x.Fade);
+            var raw = GetDecalGradientRaw(x.Hair);
+            if (x.Cut) return !lit ? ColorGlowGradient(raw, setting, false, autoOk) : IsWave(setting) ? WhiteGradient(raw) : raw;
+            return ColorGlowGradient(raw, setting, lit, autoOk, x.Shape != x.Hair ? SpanIn(x.Reference, x.Shape.transform) ?? Vector2.zero : (Vector2?)null);
+        }
+
+        // ビルドの複製で、ウェーブ用に白くした Decal の色だけを髪の色へ戻す（Undo と Decal の作り直しは使わない）
+        internal static void RepaintColorGlow(GameObject avatar, HairGlowSetting s)
+        {
+            if (!IsColorGlowSetting(s)) return;
+            var target = BuildColoringProduct(avatar, s.transform.parent.gameObject);
+            var mode = target != null ? GetColoringMode(target) : null;
+            if (!mode.HasValue) return;
+            var g = FindColorGlow(target);
+            var src = ColorGlowSourcesFor(target, mode.Value, s);
+            var lit = LitColorsIn(target, mode.Value, s.ColorIndices);
+            var autoOk = ColorGlowHasGradient(target, mode.Value, -1);
+            for (var i = 0; i < src.Count && i < g.Decals.Length; i++)
+                if (IsColorGlowOf(g.Decals[i], src[i])) g.Decals[i].Gradient = ColorGlowGradientOf(src[i], s, lit == null || lit.Contains(src[i].Color), autoOk);
+        }
+
         static void CopyToColorGlow(GlowSrc x, SingleGradationDecal glow, bool lit, bool autoOk, bool cutOn)
         {
             var hair = x.Hair;
             var shape = x.Shape;
-            var setting = glow.GetComponentInParent<HairGlowSetting>(true);
-            var g = x.Shade ? ShadeGradient(x.Fade)
-                : x.Cut ? (lit ? GetDecalGradientRaw(hair) : ColorGlowGradient(GetDecalGradientRaw(hair), setting, false, autoOk))
-                : ColorGlowGradient(GetDecalGradientRaw(hair), setting, lit, autoOk, shape != hair ? SpanIn(x.Reference, shape.transform) ?? Vector2.zero : (Vector2?)null);
+            var g = ColorGlowGradientOf(x, glow.GetComponentInParent<HairGlowSetting>(true), lit, autoOk);
             if (!SameKeys(g, GetDecalGradientRaw(glow)))
             {
                 Undo.RecordObject(glow, UndoLabel);
@@ -422,10 +444,13 @@ namespace AtelierCloveria.CustomHairColorTool
             var custom = first.transform;
             while (custom != null && !NameIs(custom, CustomNodeName)) custom = custom.parent;
             var node = custom != null ? FindChild(custom, ColorGlowNodeName) : null;
-            if (node == null || !node.gameObject.activeSelf) return;
+            var lit = node != null && node.gameObject.activeSelf;
+            if (!lit && (custom == null || !custom.GetComponentsInChildren<HairGlowSetting>(true).Any(s => s.gameObject.activeSelf && s.WaveOn && s.WaveAuto))) return;
             var target = BuildColoringProduct(AvatarLookup.FindAvatarRoot(custom.gameObject), custom.gameObject);
             var mode = target != null ? GetColoringMode(target) : null;
-            if (mode.HasValue) SyncColorGlow(target, mode.Value, FindColorGlow(target));
+            if (!mode.HasValue) return;
+            if (lit) SyncColorGlow(target, mode.Value, FindColorGlow(target));
+            else FitWaveColors(target, mode.Value, target.ModeParts[mode.Value].Glow);
         }
 
         internal static string ColorGlowSignature(GlowParts g)

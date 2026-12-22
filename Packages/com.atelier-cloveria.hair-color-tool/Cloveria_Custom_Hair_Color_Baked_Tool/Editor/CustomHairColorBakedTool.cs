@@ -28,7 +28,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
     public static class BakedToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Baked_Tool";
-        public const string Version = "0.4.1";
+        public const string Version = "0.4.2";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string NdmfUrl = "https://ndmf.nadena.dev/";
@@ -198,6 +198,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
     /// <summary>今の髪色を NDMF でベイクし、UV 空間の PNG にする。Cloveria_Custom_Hair_Color_Tool には依存しない</summary>
     public static class CustomHairColorBakedTool
     {
+        const string WaveBandPath = "Assets/Atelier_Cloveria/Cloveria_Custom_Hair_Color_Tool/Wave_";
         public const string DefaultOutputFolder = "Assets/Atelier_Cloveria/" + BakedToolInfo.ToolName;
         public const string NoticeFileName = "README_BAKED_NOTICE.txt";
         public const string LogPrefix = "[" + BakedToolInfo.ToolName + "] ";
@@ -532,7 +533,12 @@ namespace AtelierCloveria.CustomHairColorBakedTool
 
                     foreach (var m in e.Maps)
                     {
-                        foreach (var v in m.Values) v.Write(newMat);
+                        foreach (var value in m.Values)
+                        {
+                            var v = value;
+                            v.Texture = KeepInFolder(v.Texture, folder);
+                            v.Write(newMat);
+                        }
                         newMat.SetTexture(m.PropertyName, mapTextures[m]);
                         replaced.Add(m.PropertyName);
                     }
@@ -570,6 +576,17 @@ namespace AtelierCloveria.CustomHairColorBakedTool
 
             AssetDatabase.SaveAssets();
             return results;
+        }
+
+        // カスタムカラーツールが作ったウェーブの帯の画像は、消されると焼き込んだ髪が真っ白に光るため、書き出し先の写しを指す
+        static Texture KeepInFolder(Texture tex, string folder)
+        {
+            var path = AssetDatabase.GetAssetPath(tex);
+            if (!path.StartsWith(WaveBandPath, StringComparison.Ordinal)) return tex;
+            var copy = Folder(folder) + "/" + Path.GetFileName(path);
+            if (AssetDatabase.LoadAssetAtPath<Texture>(copy) == null) AssetDatabase.CopyAsset(path, copy);
+            var kept = AssetDatabase.LoadAssetAtPath<Texture>(copy);
+            return kept != null ? kept : tex;
         }
 
         // ---- 元に戻す ----

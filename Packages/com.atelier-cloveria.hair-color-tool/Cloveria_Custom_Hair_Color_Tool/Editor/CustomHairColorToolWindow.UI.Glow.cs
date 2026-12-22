@@ -15,7 +15,8 @@ namespace AtelierCloveria.CustomHairColorTool
 {
     public sealed partial class CustomHairColorToolWindow
     {
-        VisualElement _glowWarnPanel, _glowControls, _glowLit, _glowFlowBox, _glowSpeedBox, _glowSmoothRow;
+        VisualElement _glowWarnPanel, _glowControls, _glowLit, _glowFlowBox, _glowPatternBox, _glowSpeedBox, _glowSmoothRow;
+        Label _glowSourceLabel, _glowFlowLabel;
         Label _glowIdleNote;
         bool _glowGradSeen;
         VisualElement _glowHairBox, _glowFadeRow, _glowFadeBox, _glowFadeManual;
@@ -39,7 +40,8 @@ namespace AtelierCloveria.CustomHairColorTool
             card.Add(_glowControls);
             _glowLit = new VisualElement();
             _glowControls.Add(_glowLit);
-            _glowLit.Add(GlowLabel("光の色"));
+            _glowSourceLabel = GlowLabel("光の色");
+            _glowLit.Add(_glowSourceLabel);
             var sources = Pills();
             for (var k = 0; k < 2; k++)
             {
@@ -110,7 +112,8 @@ namespace AtelierCloveria.CustomHairColorTool
 
             _glowFlowBox = new VisualElement();
             _glowLit.Add(_glowFlowBox);
-            _glowFlowBox.Add(GlowLabel("光を流す"));
+            _glowFlowLabel = GlowLabel("光を流す");
+            _glowFlowBox.Add(_glowFlowLabel);
             var flows = Pills();
             for (var k = 0; k < 3; k++)
             {
@@ -124,9 +127,9 @@ namespace AtelierCloveria.CustomHairColorTool
             }
             _glowFlowBox.Add(flows);
 
-            _glowSpeedBox = new VisualElement();
-            _glowFlowBox.Add(_glowSpeedBox);
-            _glowSpeedBox.Add(GlowLabel("模様"));
+            _glowPatternBox = new VisualElement();
+            _glowPatternBox.Add(GlowLabel("模様"));
+            _glowLit.Add(_glowPatternBox);
             var patterns = Pills();
             var patternRow = patterns.Q(className: "chct-pills");
             patternRow.AddToClassList("chct-pills--wrap");
@@ -140,8 +143,12 @@ namespace AtelierCloveria.CustomHairColorTool
                 pill.AddManipulator(new Clickable(() => OnGlowPatternClicked(index)));
                 patternRow.Add(pill);
                 _glowPatternEls[k] = pill;
+                if (k == 0) patternRow.Add(BuildWavePill());
             }
-            _glowSpeedBox.Add(patterns);
+            _glowPatternBox.Add(patterns);
+            _glowLit.Add(BuildWaveBox());
+            _glowSpeedBox = new VisualElement();
+            _glowLit.Add(_glowSpeedBox);
             _glowSpeedBox.Add(GlowLabel("流れる速さ"));
             _glowSpeedSlider = new Slider(FlowSpeedMin, FlowSpeedMax);
             _glowSpeedValue = new Label();
@@ -153,7 +160,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowSpeedBox.Add(SliderRow(_glowSpeedSlider, _glowSpeedValue));
             _glowSmoothRow = SwitchRow("シーン上でなめらかに見る", OnFlowSmoothClicked);
             _glowSmoothRow.AddToClassList("chct-switch-row--loud");
-            _glowSpeedBox.Add(_glowSmoothRow);
+            _glowLit.Add(_glowSmoothRow);
             _glowSmoothRow.tooltip = "オンの間シーン上の描き直しが増えて重くなるため、確認完了後はオフ推奨です。";
             return card;
         }
@@ -215,8 +222,10 @@ namespace AtelierCloveria.CustomHairColorTool
             Show(_glowLit, lit);
             if (!lit) return;
 
-            _glowSourceEls[0].EnableInClassList("is-selected", hair);
-            _glowSourceEls[1].EnableInClassList("is-selected", !hair);
+            _glowSourceLabel.text = _glowWave ? "光の色（ウェーブの色は下で選びます）" : "光の色";
+            _glowSourceEls[0].SetEnabled(!_glowWave);
+            _glowSourceEls[0].EnableInClassList("is-selected", hair && !_glowWave);
+            _glowSourceEls[1].EnableInClassList("is-selected", !hair && !_glowWave);
 
             Show(_glowHairBox, hair);
             if (GlowCardInView && _dragUndoGroup < 0) _glowGradSeen = GlowHasGradient;
@@ -227,7 +236,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowFadeSlider.SetValueWithoutNotify(_colorGlowFadeStart);
             _glowFadeValue.text = _colorGlowFadeStart.ToString("0.00");
 
-            Show(_glowColorField, !hair);
+            Show(_glowColorField, !hair && !_glowWave);
             _glowColorField.SetValueWithoutNotify(_glowColor);
 
             var strength = hair ? _colorGlowStrength : _glowStrength;
@@ -235,11 +244,25 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowStrengthValue.text = strength.ToString("0.00");
 
             Show(_glowFlowBox, _glowHasFlow);
-            if (!_glowHasFlow) return;
+            _glowFlowLabel.text = _glowWave ? "光を流す（ウェーブでは使いません）" : "光を流す";
             var dir = !_glowFlowOn ? 0 : _glowFlowReverse ? 2 : 1;
-            for (var k = 0; k < 3; k++) _glowFlowEls[k].EnableInClassList("is-selected", dir == k);
+            for (var k = 0; k < 3; k++)
+            {
+                _glowFlowEls[k].EnableInClassList("is-selected", dir == k && !_glowWave);
+                _glowFlowEls[k].SetEnabled(!_glowWave);
+            }
+            Show(_glowPatternBox, _glowHasFlow || _waveReady || _glowWave);
+            for (var k = 0; k < _glowPatternEls.Length; k++)
+            {
+                Show(_glowPatternEls[k], _glowHasFlow || k == 0);
+                _glowPatternEls[k].EnableInClassList("is-selected", !_glowWave && (_glowHasFlow ? _glowPattern == k : k == 0));
+                _glowPatternEls[k].SetEnabled(_glowWave || _glowFlowOn);
+            }
+            SyncWave();
+            Show(_glowSpeedBox, _glowHasFlow && !_glowWave);
             _glowSpeedBox.SetEnabled(_glowFlowOn);
-            for (var k = 0; k < _glowPatternEls.Length; k++) _glowPatternEls[k].EnableInClassList("is-selected", _glowPattern == k);
+            Show(_glowSmoothRow, _glowHasFlow || _glowWave);
+            _glowSmoothRow.SetEnabled(_glowFlowOn || _glowWave);
             var speed = HairColorCore.FlowSpeedOrDefault(_glowFlowSpeed);
             _glowSpeedSlider.SetValueWithoutNotify(speed);
             _glowSpeedValue.text = speed.ToString("0.00");
@@ -322,14 +345,14 @@ namespace AtelierCloveria.CustomHairColorTool
 
         void OnGlowPatternClicked(int index)
         {
-            if (_target == null || !_target.IsValid || !_customOn || !GlowLit || !_glowFlowOn || _glowPattern == index) return;
+            if (_target == null || !_target.IsValid || !_customOn || !GlowLit || (!_glowWave && (!_glowFlowOn || _glowPattern == index))) return;
             SetGlowPattern(index);
             SyncUI(false);
         }
 
         void OnFlowSmoothClicked()
         {
-            if (!_glowFlowOn || !GlowLit) return;
+            if ((!_glowFlowOn && !_glowWave) || !GlowLit) return;
             _flowSmooth = !_flowSmooth;
             TickFlowRepaint();
             SceneView.RepaintAll();

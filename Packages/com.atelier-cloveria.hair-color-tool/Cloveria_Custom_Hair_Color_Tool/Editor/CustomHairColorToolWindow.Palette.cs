@@ -446,6 +446,7 @@ namespace AtelierCloveria.CustomHairColorTool
             }
             EditorUtility.SetDirty(to.Setting);
             PrefabUtility.RecordPrefabInstancePropertyModifications(to.Setting);
+            HairColorCore.CopyWave(from, to);
         }
 
         void SetPaintScope(bool wholePart)

@@ -47,10 +47,13 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.RecordObject(this, HairColorCore.UndoLabel);
             FlushGlowPending();
             var fromOwn = !_colorGlowOn && _glowingColorIndex >= 0;
+            var first = !fromOwn && HairColorCore.FindColorGlow(_target) == null && !HairColorCore.HasOwnGlowTrace(_target);
             var fresh = FreshColorGlow;
             HairColorCore.TurnOnColorGlow(_target, _mode, colors);
             if (fromOwn) CarryGlowLook(false);
-            if (fresh) StartColorGlowRange();
+            if (first) StartWave(HairColorCore.FindColorGlow(_target));
+            if (first && !GlowHasGradient && HairColorCore.IsGlowWaveOn(HairColorCore.FindColorGlow(_target))) HairColorCore.StartWaveRange(_target, _mode);
+            else if (fresh) StartColorGlowRange();
             SceneView.RepaintAll();
             Refresh();
         }

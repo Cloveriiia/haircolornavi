@@ -336,7 +336,7 @@ namespace AtelierCloveria.CustomHairColorTool
 
         public static HairFlowLook? Look(HairGlowSetting s)
         {
-            if (!s.FlowOn) return null;
+            if (!s.FlowOn || HairColorCore.IsWave(s)) return null;
             var pattern = PatternIndex(s.FlowMask);
             if (pattern < 0) return null;
             var speed = HairColorCore.FlowSpeedOrDefault(s.FlowSpeed);

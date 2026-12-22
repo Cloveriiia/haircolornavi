@@ -75,6 +75,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowFlowOn = _glowHasFlow && HairColorCore.IsGlowFlowOn(f);
             _glowFlowReverse = HairColorCore.IsGlowFlowReverse(f);
             _glowPattern = HairColorCore.GetGlowPattern(f);
+            RefreshWave(f);
         }
 
         bool AnyGlowPending => _glowPending || _colorGlowPending;
@@ -88,6 +89,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 var g = CurrentGlow;
                 if (g != null) HairColorCore.SetGlowStrength(g, _glowStrength);
                 if (_glowHasFlow) HairColorCore.SetGlowFlowSpeed(FlowGlow, _glowFlowSpeed);
+                if (_glowWave) HairColorCore.SetWaveMotion(FlowGlow, _waveSeconds, _waveBreath);
+                if (_glowWave && _waveColorMoved) HairColorCore.SetWaveColors(FlowGlow, _waveColorA, _waveColorB);
+                _waveColorMoved = false;
             }
             FlushColorGlowPending();
             _glowLastWrite = EditorApplication.timeSinceStartup;
@@ -188,7 +192,7 @@ namespace AtelierCloveria.CustomHairColorTool
         [NonSerialized] bool _flowSmooth;
 
         bool FlowRefreshWanted => !EditorApplication.isPlayingOrWillChangePlaymode && _topTab == TopTab.Custom && _glowTab && _target != null && _target.IsValid && _customOn
-                                  && _flowSmooth && GlowLit && _glowHasFlow && _glowFlowOn;
+                                  && _flowSmooth && GlowLit && (_glowWave || (_glowHasFlow && _glowFlowOn));
 
         HashSet<int> FlowForcedViews()
         {
@@ -200,11 +204,13 @@ namespace AtelierCloveria.CustomHairColorTool
 
         void TickFlowRepaint()
         {
+            EndWaveColorDrag();
             if (!FlowRefreshWanted)
             {
                 RestoreFlowRefresh();
                 return;
             }
+            HairColorCore.SetWavePreview(HoldWaveColor ? _waveStill : -1);
             var forced = FlowForcedViews();
             var changed = forced.RemoveWhere(id => !(EditorUtility.InstanceIDToObject(id) is SceneView)) > 0;
             foreach (SceneView sv in SceneView.sceneViews)
@@ -220,6 +226,7 @@ namespace AtelierCloveria.CustomHairColorTool
 
         void RestoreFlowRefresh()
         {
+            HairColorCore.SetWavePreview(_waveStill);
             var forced = FlowForcedViews();
             if (forced.Count == 0) return;
             foreach (var id in forced)
@@ -255,7 +262,9 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             Undo.RecordObject(this, HairColorCore.UndoLabel);
             FlushGlowPending();
-            HairColorCore.SetGlowPattern(g, index);
+            if (_glowWave && _glowHasFlow && index > 0 && !_glowFlowOn) HairColorCore.SetGlowFlow(g, true, _glowFlowReverse);
+            if (_glowHasFlow) HairColorCore.SetGlowPattern(g, index);
+            else HairColorCore.TurnOffGlowWave(g);
             SceneView.RepaintAll();
             Refresh();
         }
