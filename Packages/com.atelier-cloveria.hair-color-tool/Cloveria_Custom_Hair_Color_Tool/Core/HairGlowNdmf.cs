@@ -30,6 +30,10 @@ namespace AtelierCloveria.CustomHairColorTool
 
         protected override void Configure()
         {
+#if AC_CHCT_MA_PRESENT
+            InPhase(BuildPhase.Generating).Run(HairGlowTogglePass.Instance);
+#endif
+
             InPhase(BuildPhase.Transforming)
                 .BeforePlugin("net.rs64.tex-trans-tool")
                 .Run(HairOverlaySlotPass.Instance)
@@ -53,6 +57,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 .BeforePlugin("com.anatawa12.avatar-optimizer");
             optimizing.WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run(HairPatternSweepPass.Instance));
             optimizing.Run(HairUvWrapRestorePass.Instance)
+                .PreviewingWith(new HairSeamCutPreviewFilter())
                 .Then.Run(HairOverlaySlotRestorePass.Instance)
                 .Then.Run(HairFlowUvPass.Instance)
                 .PreviewingWith(new HairFlowBakedFilter())
@@ -666,7 +671,7 @@ namespace AtelierCloveria.CustomHairColorTool
                     if (clip) DrawInsideY01(isl, toLocal, Vertex);
                     else for (var i = 0; i < isl.TriUv.Length; i++) Vertex(isl.TriUv[i] - HairUvWrap.TileOf(isl.TriUv, i), toLocal.MultiplyPoint3x4(isl.TriWorld[i]).y);
                 }
-                foreach (var shift in GlowEdgeShifts(size))
+                foreach (var shift in GlowEdgeShifts(size, size))
                 {
                     GL.Begin(GL.TRIANGLES);
                     for (var i = 0; i < uvs.Count; i++)
@@ -683,10 +688,10 @@ namespace AtelierCloveria.CustomHairColorTool
             return rt;
         }
 
-        static Vector2[] GlowEdgeShifts(int size)
+        static Vector2[] GlowEdgeShifts(int width, int height)
         {
-            var t = 1f / size;
-            return new[] { Vector2.zero, new Vector2(t, t), new Vector2(-t, t), new Vector2(t, -t), new Vector2(-t, -t) };
+            float x = 1f / width, y = 1f / height;
+            return new[] { Vector2.zero, new Vector2(x, y), new Vector2(-x, y), new Vector2(x, -y), new Vector2(-x, -y) };
         }
 
         internal static List<(SingleGradationDecal glow, SingleGradationDecal cut)> CutGlowPairs(GameObject avatar, HairGlowSetting s)

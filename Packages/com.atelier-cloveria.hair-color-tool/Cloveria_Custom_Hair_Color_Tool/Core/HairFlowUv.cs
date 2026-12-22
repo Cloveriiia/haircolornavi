@@ -252,11 +252,12 @@ namespace AtelierCloveria.CustomHairColorTool
             {
                 var om = original.sharedMaterials;
                 var pm = proxy.sharedMaterials;
-                for (var i = 0; i < pm.Length && i < om.Length; i++)
+                for (var i = 0; i < pm.Length; i++)
                 {
-                    if (pm[i] == null || !node.Flow.Has(om[i])) continue;
+                    var source = i < om.Length ? om[i] : pm[i] != null && HairSeamCutPreviewNode.SourceOf.TryGetValue(pm[i], out var s) ? s : null;
+                    if (pm[i] == null || source == null || !node.Flow.Has(source)) continue;
                     var copy = new Material(pm[i]) { name = pm[i].name };
-                    node.Flow.Swap(om[i], copy);
+                    node.Flow.Swap(source, copy);
                     ObjectRegistry.RegisterReplacedObject(pm[i], copy);
                     node.Materials.Add(copy);
                     pm[i] = copy;

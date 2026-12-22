@@ -222,6 +222,7 @@ namespace AtelierCloveria.CustomHairColorTool
             s.TipFade = true;
             s.TipFadeStart = ColorGlowFadeStartDefault;
             s.TipFadeAuto = true;
+            s.MenuToggle = target.Custom.GetComponentsInChildren<HairGlowSetting>(true).Any(x => x.MenuToggle);
             Undo.RegisterCreatedObjectUndo(node, UndoLabel);
             return new GlowParts(0) { Root = node, Node = node, Setting = s };
         }

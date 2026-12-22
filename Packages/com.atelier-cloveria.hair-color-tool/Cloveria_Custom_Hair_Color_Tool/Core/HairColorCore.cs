@@ -20,7 +20,7 @@ namespace AtelierCloveria.CustomHairColorTool
     public static class ToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Tool";
-        public const string Version = "0.10.5";
+        public const string Version = "0.10.6";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string ShopUrl = "https://atelier-cloveria.booth.pm/";
@@ -67,16 +67,26 @@ namespace AtelierCloveria.CustomHairColorTool
 
     public static class BlendKeys
     {
-        public const string Default = "LinearLight";
+        public const string Default = LinearLight;
+        public const string Normal = nameof(Normal);
+        public const string Mul = nameof(Mul);
+        public const string Screen = nameof(Screen);
+        public const string Overlay = nameof(Overlay);
+        public const string SoftLight = nameof(SoftLight);
+        public const string HardLight = nameof(HardLight);
+        public const string LinearLight = nameof(LinearLight);
+        public const string PinLight = nameof(PinLight);
+        public const string Hue = nameof(Hue);
+        public const string Color = nameof(Color);
 
         public static readonly KeyValuePair<string, string>[][] Groups =
         {
-            new[] { Item("Normal", "通常") },
-            new[] { Item("Mul", "乗算"), Item("ColorBurn", "焼きこみカラー"), Item("LinearBurn", "焼きこみ"), Item("DarkenOnly", "比較(暗)"), Item("DarkenColorOnly", "カラー比較(暗)") },
-            new[] { Item("Screen", "スクリーン"), Item("ColorDodge", "覆い焼カラー"), Item("ColorDodgeGlow", "覆い焼き発光"), Item("Addition", "加算-覆い焼き(リニア)"), Item("AdditionGlow", "加算発光"), Item("LightenOnly", "比較(明)"), Item("LightenColorOnly", "カラー比較(明)") },
-            new[] { Item("Overlay", "オーバーレイ"), Item("SoftLight", "ソフトライト"), Item("HardLight", "ハードライト"), Item("VividLight", "ビビッドライト"), Item("LinearLight", "リニアライト"), Item("PinLight", "ピンライト"), Item("HardMix", "ハードミックス") },
+            new[] { Item(Normal, "通常") },
+            new[] { Item(Mul, "乗算"), Item("ColorBurn", "焼きこみカラー"), Item("LinearBurn", "焼きこみ"), Item("DarkenOnly", "比較(暗)"), Item("DarkenColorOnly", "カラー比較(暗)") },
+            new[] { Item(Screen, "スクリーン"), Item("ColorDodge", "覆い焼カラー"), Item("ColorDodgeGlow", "覆い焼き発光"), Item("Addition", "加算-覆い焼き(リニア)"), Item("AdditionGlow", "加算発光"), Item("LightenOnly", "比較(明)"), Item("LightenColorOnly", "カラー比較(明)") },
+            new[] { Item(Overlay, "オーバーレイ"), Item(SoftLight, "ソフトライト"), Item(HardLight, "ハードライト"), Item("VividLight", "ビビッドライト"), Item(LinearLight, "リニアライト"), Item(PinLight, "ピンライト"), Item("HardMix", "ハードミックス") },
             new[] { Item("Difference", "差の絶対値"), Item("Exclusion", "除外"), Item("Subtract", "減算"), Item("Divide", "除算") },
-            new[] { Item("Hue", "色相"), Item("Saturation", "彩度"), Item("Color", "カラー"), Item("Luminosity", "輝度") },
+            new[] { Item(Hue, "色相"), Item("Saturation", "彩度"), Item(Color, "カラー"), Item("Luminosity", "輝度") },
         };
 
         static readonly string[] LightKeys = { "Overlay", "HardLight", "VividLight", "PinLight" };

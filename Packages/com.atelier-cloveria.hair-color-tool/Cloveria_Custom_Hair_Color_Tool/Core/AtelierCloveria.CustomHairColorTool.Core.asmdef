@@ -5,6 +5,7 @@
         "net.rs64.tex-trans-tool.runtime",
         "nadena.dev.ndmf",
         "nadena.dev.ndmf.runtime",
+        "nadena.dev.modular-avatar.core",
         "AtelierCloveria.CustomHairColorTool.Runtime"
     ],
     "includePlatforms": [
@@ -31,6 +32,11 @@
             "name": "nadena.dev.ndmf",
             "expression": "[1.7.0,2.0.0)",
             "define": "AC_CHCT_NDMF_PRESENT"
+        },
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "[1.18.7,2.0.0)",
+            "define": "AC_CHCT_MA_PRESENT"
         }
     ],
     "noEngineReferences": false

@@ -36,5 +36,7 @@ namespace AtelierCloveria.CustomHairColorTool
         public float TipFadeStart = 0f;
         public bool TipFadeAuto = false;
         public int[] ColorIndices = new int[0];
+
+        public bool MenuToggle = false;
     }
 }
