@@ -44,7 +44,6 @@ namespace AtelierCloveria.CustomHairColorTool
                 .Then.Run(HairShapeKeyZeroPass.Instance)
                 .PreviewingWith(new HairShapeKeyZeroFilter())
                 .Then.Run(HairSeamCutPass.Instance)
-                .Then.Run(HairStrandGlowFindPass.Instance)
                 .Then.Run(HairUvWrapPass.Instance)
                 .PreviewingWith(new HairUvWrapFilter())
                 .Then.Run(HairPatternFindPass.Instance);
@@ -60,7 +59,6 @@ namespace AtelierCloveria.CustomHairColorTool
             optimizing.Run(HairUvWrapRestorePass.Instance)
                 .PreviewingWith(new HairSeamCutPreviewFilter())
                 .Then.Run(HairOverlaySlotRestorePass.Instance)
-                .Then.Run(HairStrandGlowPass.Instance)
                 .Then.Run(HairFlowUvPass.Instance)
                 .PreviewingWith(new HairFlowBakedFilter())
                 .Then.Run(HairShapeKeyRestorePass.Instance)
@@ -420,7 +418,6 @@ namespace AtelierCloveria.CustomHairColorTool
                 var blackOf = new Dictionary<ObjectReference, Texture2D>();
                 for (var i = 0; i < s.TargetMaterials.Length; i++)
                     if (s.TargetMaterials[i] != null) blackOf[ObjectRegistry.GetReference(s.TargetMaterials[i])] = s.BlackMaps[i];
-                var painted = new Dictionary<Texture2D, HashSet<Material>>();
                 foreach (var r in renderers)
                 {
                     var mats = r.sharedMaterials;
@@ -439,14 +436,11 @@ namespace AtelierCloveria.CustomHairColorTool
                             ObjectRegistry.RegisterReplacedObject(m, copy);
                             copies[m] = copy;
                         }
-                        if (!painted.TryGetValue(black, out var same)) painted[black] = same = new HashSet<Material>();
-                        same.Add(copy);
                         mats[i] = copy;
                         changed = true;
                     }
                     if (changed) r.sharedMaterials = mats;
                 }
-                if (HairColorCore.IsColorGlowSetting(s)) HairStrandGlow.Keep(context, s, renderers, painted);
             }
             foreach (var s in settings) Object.DestroyImmediate(s);
         }
@@ -455,6 +449,8 @@ namespace AtelierCloveria.CustomHairColorTool
     static class HairGlow
     {
         public const float EdgePadding = 1f;
+        const float HairColorMainStrength = 0.3f;
+        const float HairColorBrightnessGain = 1.08f;
 
         // TTT のオン・オフの判定に合わせる（アバター自身のオン・オフは見ない）
         public static bool ActiveUnder(Transform t, Transform avatar, ComputeContext context)
@@ -471,13 +467,13 @@ namespace AtelierCloveria.CustomHairColorTool
         public static void Apply(Material m, HairGlowSetting s, Texture map)
         {
             var p = s.EmissionPrefix;
-            var strands = HairColorCore.IsColorGlowSetting(s);
-            var strength = strands ? s.Strength * HairStrandGlow.BrightnessGain : s.Strength;
+            var hairColor = HairColorCore.IsColorGlowSetting(s);
+            var strength = hairColor ? s.Strength * HairColorBrightnessGain : s.Strength;
             if (m.HasProperty(p + "Map")) m.SetTexture(p + "Map", map);
             SetFloat(m, "_Use" + p.Substring(1), 1f);
             if (m.HasProperty(p + "Color")) m.SetColor(p + "Color", new Color(strength, strength, strength, 1f));
             SetFloat(m, p + "Blend", 1f);
-            SetFloat(m, p + "MainStrength", strands ? HairStrandGlow.MainStrength : 0f);
+            SetFloat(m, p + "MainStrength", hairColor ? HairColorMainStrength : 0f);
             SetVector(m, p + "Blink", new Vector4(0f, 0f, Mathf.PI, 0f));
             SetVector(m, p + "Map_ScrollRotate", Vector4.zero);
             SetFloat(m, p + "Map_UVMode", 0f);
@@ -542,18 +538,6 @@ namespace AtelierCloveria.CustomHairColorTool
                 var sameBlack = new HashSet<Material>(s.TargetMaterials.Where((t, j) => t != null && s.BlackMaps[j] == black));
                 var map = HairColorCore.PaintGlowMap(context, s, black.width, group.Renderers, sameBlack);
                 node.Maps.Add(map);
-                if (HairColorCore.IsColorGlowSetting(s))
-                {
-                    var worn = group.Renderers.SelectMany(r => r.sharedMaterials).FirstOrDefault(x => x != null && sameBlack.Contains(x)) ?? m;
-                    var hairMap = HairStrandGlow.HairMapOf(worn);
-                    if (hairMap != null)
-                    {
-                        var strands = HairStrandGlow.PaintStrands(hairMap, StrandPicker.BuildStrandIslands(group.Renderers, sameBlack), black.width);
-                        HairStrandGlow.Overlay(map, strands);
-                        strands.Release();
-                        Object.DestroyImmediate(strands);
-                    }
-                }
                 foreach (var t in sameBlack) mapOf[t] = map;
             }
             node.Flow = HairFlowMeshes.Create(context, root, s, proxyPairs);
@@ -708,7 +692,7 @@ namespace AtelierCloveria.CustomHairColorTool
             return rt;
         }
 
-        internal static Vector2[] GlowEdgeShifts(int width, int height)
+        static Vector2[] GlowEdgeShifts(int width, int height)
         {
             float x = 1f / width, y = 1f / height;
             return new[] { Vector2.zero, new Vector2(x, y), new Vector2(-x, y), new Vector2(x, -y), new Vector2(-x, -y) };
