@@ -142,6 +142,17 @@ namespace AtelierCloveria.CustomHairColorTool
             };
         }
 
+        internal static HashSet<SingleGradationDecal> Grouped(SeamPlan plan)
+            => new HashSet<SingleGradationDecal>(plan.Decals.GroupBy(d => (plan.IsRight(d), (string)d.TargetPropertyName)).Where(g => g.Count() > 1).SelectMany(g => g));
+
+        internal static System.Func<Material, bool> OwnPainted(SeamStrands strands, SingleGradationDecal d)
+        {
+            var own = new HashSet<ObjectReference>(d.RendererSelector.AutoSelectFilterMaterials.Where(m => m != null).Select(m => ObjectRegistry.GetReference(m)));
+            var bases = strands.BaseMaterials.Where(b => own.Contains(ObjectRegistry.GetReference(b))).ToList();
+            string p = d.TargetPropertyName;
+            return m => m != null && (bases.Contains(m) || !strands.BaseMaterials.Contains(m) && m.HasProperty(p) && m.GetTexture(p) != null && bases.Any(b => b.HasProperty(p) && b.GetTexture(p) == m.GetTexture(p)));
+        }
+
         internal static void Apply(BuildContext context)
         {
             var root = context.AvatarRootObject;
@@ -219,6 +230,7 @@ namespace AtelierCloveria.CustomHairColorTool
                 d.IslandSelector = shade;
             }
 
+            var grouped = Grouped(plan);
             foreach (var d in plan.Decals)
             {
                 d.Padding = Mathf.Max(d.Padding, EdgePadding);
@@ -226,7 +238,8 @@ namespace AtelierCloveria.CustomHairColorTool
                 else
                 {
                     d.IslandSelector = leftPins;
-                    d.RendererSelector.AutoSelectFilterMaterials = leftOf.Where(x => strands.IsPainted(x.Key, d.TargetPropertyName)).Select(x => x.Value).ToList();
+                    var paints = grouped.Contains(d) ? OwnPainted(strands, d) : m => strands.IsPainted(m, d.TargetPropertyName);
+                    d.RendererSelector.AutoSelectFilterMaterials = leftOf.Where(x => paints(x.Key)).Select(x => x.Value).ToList();
                 }
                 var length = d.transform.lossyScale.y;
                 d.transform.position -= d.transform.up * Overlap;
@@ -477,7 +490,8 @@ namespace AtelierCloveria.CustomHairColorTool
                 var clear = context.Observe(d, x => HairColorCore.GetDecalGradientRaw(x).alphaKeys.Any(a => a.alpha < 1f));
                 if (d.name.EndsWith(HairColorCore.GlowSuffix) || HairColorCore.SeamBlendMode(d.BlendTypeKey) < 0 || d.Alpha < 1f || !d.GradientClamp || clear) return null;
             }
-            if (plan.Decals.Any(d => d.BlendTypeKey != BlendKeys.Normal) && plan.Decals.GroupBy(plan.IsRight).Any(g => g.Count() > 1)) return null;
+            if (plan.Decals.Any(d => d.BlendTypeKey != BlendKeys.Normal) && plan.Decals.GroupBy(d => (plan.IsRight(d), (string)d.TargetPropertyName))
+                    .Any(g => g.SelectMany(d => d.RendererSelector.AutoSelectFilterMaterials.Where(m => m != null).Select(m => ObjectRegistry.GetReference(m)).Distinct()).GroupBy(r => r).Any(r => r.Count() > 1))) return null;
             return plan;
         }
 
@@ -512,6 +526,11 @@ namespace AtelierCloveria.CustomHairColorTool
             var strands = node.Meshes.Strands;
             if (strands.Cut.Count == 0 || PaintedOver(root, plan, strands, context)) return;
 
+            IEnumerable<Material> SlotsOf(StrandIsland i)
+            {
+                var last = StrandPicker.GetMesh(i.Renderer).subMeshCount - 1;
+                return originalOf[i.Renderer].sharedMaterials.Where((m, s) => Mathf.Min(s, last) == i.SubMesh);
+            }
             bool Shows(StrandIsland i, Texture source, string property)
             {
                 var last = StrandPicker.GetMesh(i.Renderer).subMeshCount - 1;
@@ -538,9 +557,12 @@ namespace AtelierCloveria.CustomHairColorTool
                 HairColorCore.CopyLinear(source, rt);
                 var sign = left ? -1f : 1f;
                 System.Func<Vector3, float> side = w => sign * Vector3.Dot(w - plan.Origin, plan.Right);
-                var islands = strands.Cut.Where(i => Shows(i, source, property)).ToList();
+                var all = strands.Cut.Where(i => Shows(i, source, property)).ToList();
+                var grouped = Grouped(plan);
                 foreach (var d in plan.Decals.Where(d => plan.IsRight(d) != left && (string)d.TargetPropertyName == property))
                 {
+                    var paints = grouped.Contains(d) ? OwnPainted(strands, d) : null;
+                    var islands = paints == null ? all : all.Where(i => SlotsOf(i).Any(paints)).ToList();
                     var mode = HairColorCore.SeamBlendMode(d.BlendTypeKey);
                     var grad = HairColorCore.GetDecalGradientRaw(d);
                     if (mode == 0) HairColorCore.PaintSeamSide(rt, grad, YOf(d), islands, side, null, 0);
