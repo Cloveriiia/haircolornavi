@@ -33,6 +33,7 @@ namespace AtelierCloveria.CustomHairColorTool
     {
         public readonly Dictionary<Texture, Texture> OriginalOf = new Dictionary<Texture, Texture>();
         public readonly List<Renderer> Renderers = new List<Renderer>();
+        public readonly Dictionary<ObjectReference, ObjectReference> RightOf = new Dictionary<ObjectReference, ObjectReference>();
     }
 
     sealed class HairSeamCutPass : Pass<HairSeamCutPass>
@@ -176,6 +177,7 @@ namespace AtelierCloveria.CustomHairColorTool
                     foreach (var p in m.GetTexturePropertyNames()) if (m.GetTexture(p) == source) left.SetTexture(p, copy);
                 }
                 context.AssetSaver.SaveAsset(left);
+                state.RightOf[ObjectRegistry.GetReference(left)] = ObjectRegistry.GetReference(m);
                 return leftOf[m] = left;
             }
 

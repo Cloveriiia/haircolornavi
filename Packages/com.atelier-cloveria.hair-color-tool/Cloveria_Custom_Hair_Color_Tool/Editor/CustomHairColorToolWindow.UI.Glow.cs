@@ -15,9 +15,9 @@ namespace AtelierCloveria.CustomHairColorTool
 {
     public sealed partial class CustomHairColorToolWindow
     {
-        VisualElement _glowWarnPanel, _glowControls, _glowLit, _glowFlowBox, _glowPatternBox, _glowSpeedBox, _glowSmoothRow;
+        VisualElement _glowWarnPanel, _glowControls, _glowLit, _glowFlowBox, _glowPatternBox, _glowSpeedBox, _glowSmoothRow, _glowMenuRow;
         Label _glowSourceLabel, _glowFlowLabel;
-        Label _glowIdleNote;
+        Label _glowIdleNote, _glowMenuNote;
         bool _glowGradSeen;
         VisualElement _glowHairBox, _glowFadeRow, _glowFadeBox, _glowFadeManual;
         readonly VisualElement[] _glowRangeEls = new VisualElement[3];
@@ -162,6 +162,10 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowSmoothRow.AddToClassList("chct-switch-row--loud");
             _glowLit.Add(_glowSmoothRow);
             _glowSmoothRow.tooltip = "オンの間シーン上の描き直しが増えて重くなるため、確認完了後はオフ推奨です。";
+            _glowMenuRow = SwitchRow("VRChat のメニューで光をオン・オフ", OnGlowMenuClicked);
+            _glowLit.Add(_glowMenuRow);
+            _glowMenuNote = Note("");
+            _glowLit.Add(_glowMenuNote);
             return card;
         }
 
@@ -267,6 +271,20 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowSpeedSlider.SetValueWithoutNotify(speed);
             _glowSpeedValue.text = speed.ToString("0.00");
             _glowSmoothRow.EnableInClassList("is-on", _flowSmooth);
+            SyncGlowMenu();
+        }
+
+        bool GlowMenuUsable => HairColorCore.GlowMenuReady && _glowMenuBlocked.blocked < _glowMenuBlocked.all;
+
+        void SyncGlowMenu()
+        {
+            var on = _glowMenuOn && HairColorCore.GlowMenuReady;
+            _glowMenuRow.SetEnabled(GlowMenuUsable || on);
+            _glowMenuRow.EnableInClassList("is-on", on);
+            _glowMenuNote.text = !HairColorCore.GlowMenuReady ? "使うには Modular Avatar（1.18.7 以上・2.0 未満）が必要です。"
+                : !GlowMenuUsable ? "マテリアルを切り替えるアニメーションがある髪なので、メニューでは消せません。"
+                : _glowMenuBlocked.blocked > 0 ? "マテリアルを切り替えるアニメーションがある髪は、メニューでは消えません。" : "";
+            Show(_glowMenuNote, _glowMenuNote.text != "");
         }
 
         bool GlowCardInView => _topTab == TopTab.Custom && _uiScroll != null && _panelGlow != null && _panelGlow.resolvedStyle.display == DisplayStyle.Flex && _panelGlow.worldBound.Overlaps(_uiScroll.worldBound);
@@ -347,6 +365,13 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             if (_target == null || !_target.IsValid || !_customOn || !GlowLit || (!_glowWave && (!_glowFlowOn || _glowPattern == index))) return;
             SetGlowPattern(index);
+            SyncUI(false);
+        }
+
+        void OnGlowMenuClicked()
+        {
+            if (_target == null || !_target.IsValid || !_customOn || !GlowLit || !HairColorCore.GlowMenuReady || (!GlowMenuUsable && !_glowMenuOn)) return;
+            SetGlowMenu(!_glowMenuOn);
             SyncUI(false);
         }
 

@@ -66,6 +66,9 @@ namespace AtelierCloveria.CustomHairColorTool
                 .Then.Run(HairShapeKeyRestorePass.Instance)
                 .PreviewingWith(new HairShapeKeyRestoreFilter())
                 .Then.Run(HairSeamCutCleanupPass.Instance);
+#if AC_CHCT_MA_PRESENT
+            optimizing.WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run(HairGlowSwapPass.Instance));
+#endif
         }
     }
 

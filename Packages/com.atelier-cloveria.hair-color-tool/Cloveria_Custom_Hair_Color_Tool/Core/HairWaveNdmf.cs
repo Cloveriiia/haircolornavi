@@ -70,7 +70,7 @@ namespace AtelierCloveria.CustomHairColorTool
             m.SetColor(look.Prefix + "Color", Color.clear);
         }
 
-        public static bool IsReserved(Material m, HairWaveLook look) => m.HasProperty(look.Prefix + "GradTex") && m.GetTexture(look.Prefix + "GradTex") == look.Band;
+        public static bool IsReserved(Material m, HairWaveLook look) => m.HasProperty(look.Prefix + "GradTex") && m.GetTexture(look.Prefix + "GradTex") == look.Band && m.GetColor(look.Prefix + "Color") == Color.clear;
 
         public static void Apply(Material m, HairWaveLook look, Texture map, bool still)
         {

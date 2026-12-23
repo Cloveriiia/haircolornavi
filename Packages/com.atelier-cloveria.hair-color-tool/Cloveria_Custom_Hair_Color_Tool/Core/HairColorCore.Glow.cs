@@ -115,6 +115,61 @@ namespace AtelierCloveria.CustomHairColorTool
             WriteSetting(g, so => so.FindProperty(g.Setting.WaveOn ? nameof(HairGlowSetting.WaveStrength) : nameof(HairGlowSetting.Strength)).floatValue = s);
         }
 
+#if AC_CHCT_MA_PRESENT
+        public static readonly bool GlowMenuReady = true;
+#else
+        public static readonly bool GlowMenuReady = false;
+#endif
+
+        static bool AnyMenuToggle(Transform custom) => custom.GetComponentsInChildren<HairGlowSetting>(true).Any(s => s.MenuToggle);
+
+        public static bool IsGlowMenuOn(ColoringProduct target) => target != null && target.IsValid && AnyMenuToggle(target.Custom.transform);
+
+        public static void SetGlowMenu(ColoringProduct target, bool on)
+        {
+            foreach (var s in target.Custom.GetComponentsInChildren<HairGlowSetting>(true))
+                WriteSetting(s, so => so.FindProperty(nameof(HairGlowSetting.MenuToggle)).boolValue = on);
+        }
+
+        public static (int blocked, int all) CountGlowMenuBlocked(ColoringProduct target, GlowParts g)
+        {
+            if (target == null || !target.IsValid || g == null) return (0, 0);
+            var hair = new HashSet<Material>(g.Setting.TargetMaterials.Where(m => m != null));
+            var lit = target.Avatar.GetComponentsInChildren<Renderer>(true).Where(r => r.sharedMaterials.Any(m => m != null && hair.Contains(m))).ToList();
+            var shared = lit.Where(r => SharesEmission(r.sharedMaterials.Where(m => m != null), hair.Contains, g.Prefix)).ToList();
+            IEnumerable<int> HairSlots(Renderer r) => r.sharedMaterials.Select((m, i) => (m, i)).Where(x => x.m != null && hair.Contains(x.m)).Select(x => x.i);
+            var all = lit.Sum(r => HairSlots(r).Count());
+            if (shared.Count == 0) return (0, all);
+            var isSwapped = SlotSwapCheck(target.Avatar);
+            return (shared.Sum(r => HairSlots(r).Count(i => isSwapped(r, i))), all);
+        }
+
+        internal static Func<Renderer, int, bool> SlotSwapCheck(GameObject avatar)
+        {
+            var animated = EditorUtility.CollectDependencies(new UnityEngine.Object[] { avatar }).OfType<AnimationClip>().SelectMany(AnimationUtility.GetObjectReferenceCurveBindings).Where(b => b.propertyName.StartsWith(SlotPrefix, StringComparison.Ordinal)).ToList();
+            return (r, slot) =>
+            {
+                var path = PathUnder(r.transform, avatar.transform);
+                return animated.Any(b => IsSlotCurve(b, slot) && (path == b.path || path.EndsWith("/" + b.path, StringComparison.Ordinal))) || IsSwappedByModularAvatar(avatar, r, slot);
+            };
+        }
+
+        const string SlotPrefix = "m_Materials.Array.data[";
+
+        internal static string SlotProperty(int slot) => SlotPrefix + slot + "]";
+
+        internal static bool IsSlotCurve(EditorCurveBinding b, int slot) => b.propertyName == SlotProperty(slot);
+
+#if !AC_CHCT_NDMF_PRESENT || !AC_CHCT_MA_PRESENT
+        static bool IsSwappedByModularAvatar(GameObject avatar, Renderer r, int slot) => false;
+#endif
+
+        internal static bool SharesEmission(IEnumerable<Material> mats, Func<Material, bool> isHair, string prefix)
+        {
+            var use = "_Use" + prefix.Substring(1);
+            return mats.Any(m => !isHair(m) && m.HasProperty(use) && m.GetFloat(use) != 0f);
+        }
+
         // ---- 流れる光 ----
         // マスクは髪の画像のサンプラーで読むため、髪の画像が Repeat でないと流れない
         public const float FlowSpeedDefault = 0.2f;
@@ -297,10 +352,12 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         // SerializedObject で書く（Prefab のインスタンスでは上書きとして残すため）
-        static void WriteSetting(GlowParts g, Action<SerializedObject> write)
+        static void WriteSetting(GlowParts g, Action<SerializedObject> write) => WriteSetting(g.Setting, write);
+
+        static void WriteSetting(HairGlowSetting s, Action<SerializedObject> write)
         {
-            Undo.RecordObject(g.Setting, UndoLabel);
-            var so = new SerializedObject(g.Setting);
+            Undo.RecordObject(s, UndoLabel);
+            var so = new SerializedObject(s);
             write(so);
             so.ApplyModifiedProperties();
         }

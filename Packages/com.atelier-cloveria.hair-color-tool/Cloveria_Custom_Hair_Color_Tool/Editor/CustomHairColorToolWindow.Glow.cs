@@ -36,6 +36,8 @@ namespace AtelierCloveria.CustomHairColorTool
         bool _glowMaterialHit;
         bool _glowPending;
         double _glowLastWrite;
+        bool _glowMenuOn;
+        (int blocked, int all) _glowMenuBlocked;
 
         GlowParts CurrentGlow => _target != null && _target.IsValid && _target.Has(_mode) ? _target.ModeParts[_mode].Glow : null;
 
@@ -76,6 +78,8 @@ namespace AtelierCloveria.CustomHairColorTool
             _glowFlowReverse = HairColorCore.IsGlowFlowReverse(f);
             _glowPattern = HairColorCore.GetGlowPattern(f);
             RefreshWave(f);
+            _glowMenuOn = HairColorCore.IsGlowMenuOn(_target);
+            _glowMenuBlocked = GlowLit ? HairColorCore.CountGlowMenuBlocked(_target, f) : (0, 0);
         }
 
         bool AnyGlowPending => _glowPending || _colorGlowPending;
@@ -152,7 +156,9 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
             Undo.RecordObject(this, HairColorCore.UndoLabel);
             FlushGlowPending();
+            if (NeverLit) StartGlowMenu(CurrentGlow);
             HairColorCore.SetGlowingColorIndex(_target, _mode, side);
+            SmoothForWave(CurrentGlow);
             SceneView.RepaintAll();
             Refresh();
         }
@@ -183,6 +189,21 @@ namespace AtelierCloveria.CustomHairColorTool
             CarryGlowLook(own);
             if (fresh) StartColorGlowRange();
             SceneView.RepaintAll();
+            Refresh();
+        }
+
+        void StartGlowMenu(GlowParts g)
+        {
+            var (blocked, all) = HairColorCore.CountGlowMenuBlocked(_target, g);
+            if (blocked < all) HairColorCore.SetGlowMenu(_target, true);
+        }
+
+        void SetGlowMenu(bool on)
+        {
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
+            FlushGlowPending();
+            HairColorCore.SetGlowMenu(_target, on);
             Refresh();
         }
 

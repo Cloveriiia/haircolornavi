@@ -57,6 +57,11 @@ namespace AtelierCloveria.CustomHairColorTool
         void StartWave(GlowParts g)
         {
             HairColorCore.TurnOnGlowWave(_target, _mode, g);
+            SmoothForWave(g);
+        }
+
+        void SmoothForWave(GlowParts g)
+        {
             if (!HairColorCore.IsGlowWaveOn(g)) return;
             if (!_smoothBeforeWave.HasValue) _smoothBeforeWave = _flowSmooth;
             _flowSmooth = true;

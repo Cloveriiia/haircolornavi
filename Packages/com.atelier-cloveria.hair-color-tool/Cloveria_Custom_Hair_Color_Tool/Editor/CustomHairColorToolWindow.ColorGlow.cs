@@ -5,6 +5,7 @@
 
 #if !TTT_ABSENT
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -47,16 +48,25 @@ namespace AtelierCloveria.CustomHairColorTool
             Undo.RecordObject(this, HairColorCore.UndoLabel);
             FlushGlowPending();
             var fromOwn = !_colorGlowOn && _glowingColorIndex >= 0;
-            var first = !fromOwn && HairColorCore.FindColorGlow(_target) == null && !HairColorCore.HasOwnGlowTrace(_target);
+            var first = NeverLit;
             var fresh = FreshColorGlow;
+            var relit = !GlowLit;
             HairColorCore.TurnOnColorGlow(_target, _mode, colors);
             if (fromOwn) CarryGlowLook(false);
+            if (relit) SmoothForWave(HairColorCore.FindColorGlow(_target));
+            if (first) StartGlowMenu(HairColorCore.FindColorGlow(_target));
             if (first) StartWave(HairColorCore.FindColorGlow(_target));
-            if (first && !GlowHasGradient && HairColorCore.IsGlowWaveOn(HairColorCore.FindColorGlow(_target))) HairColorCore.StartWaveRange(_target, _mode);
+            if (first && !GlowHasGradient && HairColorCore.IsGlowWaveOn(HairColorCore.FindColorGlow(_target)))
+            {
+                if (_mode == ColoringMode.Mesh && colors != null && !GlowListParts.Where(GlowTagShown).All(colors.Contains)) HairColorCore.SetColorGlowFade(_target, _mode, false, HairColorCore.ColorGlowFadeStartDefault, false);
+                else HairColorCore.StartWaveRange(_target, _mode);
+            }
             else if (fresh) StartColorGlowRange();
             SceneView.RepaintAll();
             Refresh();
         }
+
+        bool NeverLit => !GlowLit && HairColorCore.FindColorGlow(_target) == null && !HairColorCore.HasOwnGlowTrace(_target);
 
         bool FreshColorGlow
         {
