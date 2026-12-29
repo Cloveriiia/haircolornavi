@@ -20,7 +20,7 @@ namespace AtelierCloveria.CustomHairColorTool
     public static class ToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Tool";
-        public const string Version = "0.11.1";
+        public const string Version = "0.11.2";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string ShopUrl = "https://atelier-cloveria.booth.pm/";
@@ -753,12 +753,14 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             var root = GetProductRoot(target);
             if (root == null) return null;
-            var prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root);
-            if (string.IsNullOrEmpty(prefabPath)) return null;
-            var dir = System.IO.Path.GetDirectoryName(prefabPath);
-            if (string.IsNullOrEmpty(dir)) return null;
-            var folder = dir.Replace('\\', '/') + "/" + ThumbnailFolderName;
-            return AssetDatabase.IsValidFolder(folder) ? folder : null;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root));
+            for (; prefab != null; prefab = PrefabUtility.GetCorrespondingObjectFromSource(prefab))
+            {
+                var dir = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(prefab));
+                var folder = dir.Replace('\\', '/') + "/" + ThumbnailFolderName;
+                if (AssetDatabase.IsValidFolder(folder)) return folder;
+            }
+            return null;
         }
 
         // Undo のグループは呼ぶ側で切る

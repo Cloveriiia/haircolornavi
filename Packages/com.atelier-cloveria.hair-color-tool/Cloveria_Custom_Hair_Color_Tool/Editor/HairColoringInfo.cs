@@ -54,7 +54,6 @@ namespace AtelierCloveria.CustomHairColorTool
         public static InfoState Check(GameObject productRoot, out HairColoringInfo info)
         {
             info = null;
-            var name = productRoot != null ? productRoot.name : "";
             if (_infos == null)
             {
                 _infos = AssetDatabase.FindAssets("t:" + nameof(HairColoringInfo))
@@ -62,9 +61,13 @@ namespace AtelierCloveria.CustomHairColorTool
                     .Where(c => c != null)
                     .ToList();
             }
-            info = _infos.FirstOrDefault(c => c != null && c.Prefab != null && SameName(c.Prefab.name, name));
-            if (info == null) return WithoutInfo.Any(n => SameName(n, name)) ? InfoState.Ok : InfoState.Missing;
-            return IsOlder(ToolInfo.Version, info.MinToolVersion) ? InfoState.ToolTooOld : InfoState.Ok;
+            for (var go = productRoot; go != null; go = PrefabUtility.GetCorrespondingObjectFromSource(go))
+            {
+                info = _infos.FirstOrDefault(c => c != null && c.Prefab != null && SameName(c.Prefab.name, go.name));
+                if (info != null) return IsOlder(ToolInfo.Version, info.MinToolVersion) ? InfoState.ToolTooOld : InfoState.Ok;
+                if (WithoutInfo.Any(n => SameName(n, go.name))) return InfoState.Ok;
+            }
+            return InfoState.Missing;
         }
 
         static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
