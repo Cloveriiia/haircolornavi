@@ -437,13 +437,16 @@ namespace AtelierCloveria.CustomHairColorTool
         }
 
         bool _materialMismatch;
+        bool _copiedHair;
 
         void RefreshBaselineState()
         {
             _productCount = HairColorCore.CountProducts(_target.Avatar);
             CleanBaselines();
             _materialMismatch = false;
+            _copiedHair = false;
             if (_bakedMaterialFound) return;
+            _copiedHair = HairColorCore.HasCopiedHairMaterial(_target);
             var wanted = new HashSet<Material>();
             foreach (var mt in _target.ModeParts.Values)
                 foreach (var d in mt.Decals)

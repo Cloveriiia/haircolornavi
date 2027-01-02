@@ -361,7 +361,7 @@ namespace AtelierCloveria.CustomHairColorTool
             _syncQueued = false;
             var valid = _target != null && _target.IsValid;
             var changed = SyncTarget(valid);
-            Show(_panelWarnings, valid && (_bakedMaterialFound || _materialMismatch || _inactiveNode != null || SelectorOffNode() != null));
+            Show(_panelWarnings, valid && (_bakedMaterialFound || _materialMismatch || _copiedHair || _inactiveNode != null || SelectorOffNode() != null));
             Show(_tabsRow, valid);
             var pick = valid && _topTab == TopTab.Pick;
             var custom = valid && _topTab == TopTab.Custom;

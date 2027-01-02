@@ -28,7 +28,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
     public static class BakedToolInfo
     {
         public const string ToolName = "Cloveria_Custom_Hair_Color_Baked_Tool";
-        public const string Version = "0.4.2";
+        public const string Version = "0.4.3";
         public const string MenuPath = "Tools/Atelier_Cloveria/" + ToolName;
         public const string TexTransToolUrl = "https://ttt.rs64.net/";
         public const string NdmfUrl = "https://ndmf.nadena.dev/";
@@ -87,6 +87,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
         public List<string> EmptyMapProperties = new List<string>();
         /// <summary>例: Default_Sky / Custom_Inner_FFC0CB_FFFFFF</summary>
         public string Label;
+        public string FileKey;
 
         public string DisplayName =>
             (Renderer != null ? Renderer.name : "?") + " [" + Slot + "] " + (Material != null ? Material.name : "?") + " ← " + Label;
@@ -351,6 +352,13 @@ namespace AtelierCloveria.CustomHairColorBakedTool
                 t.Label = string.Join("+", labels);
             }
 
+            foreach (var same in targets.GroupBy(t => t.Material.name))
+            {
+                var several = same.Select(t => t.Material).Distinct().Count() > 1;
+                foreach (var t in same)
+                    t.FileKey = same.Key + (several ? "_" + AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(t.Material)) : "");
+            }
+
             return targets;
         }
 
@@ -438,7 +446,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
         public static string PngAssetPath(GameObject avatar, ExportTarget t, string folder)
         {
             return Folder(folder) + "/" +
-                   SanitizeName(avatar.name) + "_" + SanitizeName(t.Material.name) + "_" + SanitizeName(t.Label) + ".png";
+                   SanitizeName(avatar.name) + "_" + SanitizeName(t.FileKey) + "_" + SanitizeName(t.Label) + ".png";
         }
 
         public static string MapPngAssetPath(GameObject avatar, ExportTarget t, string property, string folder)
@@ -464,7 +472,7 @@ namespace AtelierCloveria.CustomHairColorBakedTool
         public static string MaterialAssetPath(GameObject avatar, ExportTarget t, string folder)
         {
             return Folder(folder) + "/" +
-                   SanitizeName(t.Material.name) + "_" + SanitizeName(t.Label) + ".mat";
+                   SanitizeName(t.FileKey) + "_" + SanitizeName(t.Label) + ".mat";
         }
 
         // ---- マテリアルへの適用 ----

@@ -120,6 +120,7 @@ namespace AtelierCloveria.CustomHairColorTool
         {
             if (_target == null || !_target.IsValid || !_customOn || (CurrentGlow == null && ColorGlowSource == null)) return;
             if (!NdmfReady) GUILayout.Label("光らせる機能には NDMF（1.7 以上・2.0 未満）が必要です。いまの環境では、アップロードしても光りません。", ImguiSkin.Warn);
+            else if (_copiedHair && _materialMismatch) GUILayout.Label("髪のマテリアルが、同じ名前の複製に替わっているため、光りません。上の「複製のマテリアルにも色を付ける」を押してください。", ImguiSkin.Warn);
             else if (_materialMismatch) GUILayout.Label("髪のマテリアルが商品の想定と違うため、光らせられません。", ImguiSkin.Warn);
             else if (CurrentGlow != null ? !_glowMaterialHit : !_colorGlowHit) GUILayout.Label("髪のマテリアルが商品の想定と違うので光らせられません（髪のマテリアルを差し替えているときなど）。", ImguiSkin.Warn);
         }

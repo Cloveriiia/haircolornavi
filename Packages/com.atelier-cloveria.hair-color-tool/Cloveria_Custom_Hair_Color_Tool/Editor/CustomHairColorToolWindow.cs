@@ -542,11 +542,23 @@ namespace AtelierCloveria.CustomHairColorTool
                 if (BakedToolPresent && GUILayout.Button("焼き込みツールを開く", ImguiSkin.Button, GUILayout.Height(26))) OpenBakedTool();
             }
 
-            if (_materialMismatch) GUILayout.Label("髪のマテリアルが、この商品の想定と違うため、色が付きません。アバターの元の髪のマテリアルに戻すと付きます。", ImguiSkin.Warn);
+            if (_copiedHair)
+            {
+                GUILayout.Label("髪のマテリアルが、同じ名前の複製に替わっているため、色が付かない所があります。", ImguiSkin.Warn);
+                if (!GUILayout.Toggle(true, "複製のマテリアルにも色を付ける", ImguiSkin.Button, GUILayout.Height(34)))
+                {
+                    Undo.IncrementCurrentGroup();
+                    Undo.SetCurrentGroupName(HairColorCore.UndoLabel);
+                    HairColorCore.PaintCopiedHairMaterials(_target);
+                    SceneView.RepaintAll();
+                    Refresh();
+                }
+            }
+            else if (_materialMismatch) GUILayout.Label("髪のマテリアルが、この商品の想定と違うため、色が付きません。アバターの元の髪のマテリアルに戻すと付きます。", ImguiSkin.Warn);
 
             if (_inactiveNode != null)
             {
-                if (_bakedMaterialFound || _materialMismatch) GUILayout.Space(4);
+                if (_bakedMaterialFound || _materialMismatch || _copiedHair) GUILayout.Space(4);
                 var isProduct = _inactiveNode == HairColorCore.GetProductRoot(_target);
                 var msg = isProduct
                     ? "色のセット「" + _inactiveNode.name + "」がオフになっています（焼き込みツールを使ったあとなど）。オンにしないと、ここで選んだ色は髪に出ません。"
@@ -567,7 +579,7 @@ namespace AtelierCloveria.CustomHairColorTool
             var selOff = SelectorOffNode();
             if (selOff != null)
             {
-                if (_bakedMaterialFound || _inactiveNode != null) GUILayout.Space(4);
+                if (_bakedMaterialFound || _copiedHair || _inactiveNode != null) GUILayout.Space(4);
                 GUILayout.Label("毛束の指定「" + selOff.name + "」がオフになっているので、" + ColoringModes.Get(_mode).Label + "の色が髪に出ません。Hierarchy で「" + selOff.name + "」をオンにしてください。", ImguiSkin.Warn);
             }
         }
